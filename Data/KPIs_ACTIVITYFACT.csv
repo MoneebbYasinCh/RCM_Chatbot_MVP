@@ -1,0 +1,50 @@
+Report,Metric,Table : Columns,SQL Query,Description
+KPIs Dashboard- Payments & Charges,Charges by DOS (Date of Service),"activityfact : departmentid, providerid, fromdate, currentcharge, latecharge, type","select departmentid, providerid, fromdate as servicedate, SUM(charges) as total_charges
+from(
+select a.*, (a.currentcharge + a.latecharge) as charges
+from edwelt_trn.activityfact a
+where type = 'CHARGE'
+) a
+group by departmentid, providerid, fromdate
+","This report, ""Charges by Date of Service"", is part of the KPIs Dashboard – Payments & Charges. It summarizes total charges from the ACTIVITYFACT table by calculating the sum of currentcharge and latecharge for each record where the type is 'CHARGE'. The data is grouped by department, provider, and date of service (fromdate) to provide insights into charge distribution across departments and providers over time.
+"
+KPIs Dashboard- Payments & Charges,Payments By DOS (Date of Service),"activityfact : departmentid, providerid, fromdate, payment, type","select departmentid, providerid, fromdate as servicedate, ABS(SUM(payment)) as total_payments
+from(
+select a.*
+from edwelt_trn.activityfact a
+where type IN ('PAYMENT', 'ADJUSTMENT')
+) a
+group by departmentid, providerid, fromdate
+","This report, ""Payments by Date of Service"", is part of the KPIs Dashboard – Payments & Charges. It calculates the total payments from the ACTIVITYFACT table by summing the payment amounts (using absolute values) for transactions classified as 'PAYMENT' or 'ADJUSTMENT'. The results are grouped by department, provider, and date of service (fromdate) to track payment activity across service dates and entities."
+KPIs Dashboard- Payments & Charges,% Collections By DOS (Date of Service),"activityfact : departmentid, providerid, fromdate, currentcharge, latecharge, payment, type","select departmentid, providerid, fromdate as servicedate, 
+    case when SUM(charges) = 0 then 0
+    else (ABS(SUM(payment))/SUM(charges))*100 end as ""%_collections""
+from(
+select a.*, (a.currentcharge + a.latecharge) as charges
+from edwelt_trn.activityfact a
+where type IN ('CHARGE', 'PAYMENT', 'ADJUSTMENT')
+) a
+group by departmentid, providerid, fromdate","This report, ""% Collections by Date of Service"", is part of the KPIs Dashboard – Payments & Charges. It calculates the percentage of collections by dividing the total payments (absolute value) by total charges for each combination of department, provider, and date of service (fromdate). Charges are computed as the sum of currentcharge and latecharge, and only records with types 'CHARGE', 'PAYMENT', or 'ADJUSTMENT' are included. The result shows collection efficiency over time across departments and providers."
+KPIs Dashboard- Payments & Charges,Charges By Transaction Date (TD) ,"activityfact : departmentid, providerid, postdate, currentcharge, latecharge, type","select departmentid, providerid, postdate as transdate, SUM(charges) as total_charges
+from(
+select a.*, (a.currentcharge + a.latecharge) as charges
+from edwelt_trn.activityfact a
+where type = 'CHARGE'
+) a
+group by departmentid, providerid, postdate","This report, ""Charges by Transaction Date (TD)"", is part of the KPIs Dashboard – Payments & Charges. It calculates total charges from the ACTIVITYFACT table by summing currentcharge and latecharge for records where the type is 'CHARGE'. The results are grouped by department, provider, and transaction date (postdate), providing visibility into when charges were actually recorded in the system."
+KPIs Dashboard- Payments & Charges,Payments By Transaction Date (TD),"activityfact : departmentid, providerid, postdate, payment, type","select departmentid, providerid, postdate as transdate, ABS(SUM(payment)) as total_payments
+from(
+select a.*
+from edwelt_trn.activityfact a
+where type IN ('PAYMENT', 'ADJUSTMENT')
+) a
+group by departmentid, providerid, postdate","This report, ""Payments by Transaction Date (TD)"", is part of the KPIs Dashboard – Payments & Charges. It calculates total payments from the ACTIVITYFACT table by summing the absolute values of payment amounts for entries with types 'PAYMENT' or 'ADJUSTMENT'. The data is grouped by department, provider, and transaction date (postdate) to show when payments were posted in the system."
+KPIs Dashboard- Payments & Charges,% Collections By Transaction Date (TD),"activityfact : departmentid, providerid, postdate, currentcharge, latecharge, payment, type","select departmentid, providerid, postdate as transdate, 
+    case when SUM(charges) = 0 then 0
+    else (ABS(SUM(payment))/SUM(charges))*100 end as ""%_collections""
+from(
+select a.*, (a.currentcharge + a.latecharge) as charges
+from edwelt_trn.activityfact a
+where type IN ('CHARGE', 'PAYMENT', 'ADJUSTMENT')
+) a
+group by departmentid, providerid, postdate","This report, ""% Collections by Transaction Date (TD)"", is part of the KPIs Dashboard – Payments & Charges. It calculates the percentage of collections by dividing the total payments (absolute value) by the total charges for each department, provider, and transaction date (postdate). Charges are derived from the sum of currentcharge and latecharge, and the data includes only records with types 'CHARGE', 'PAYMENT', or 'ADJUSTMENT'. This report helps assess revenue collection performance based on posting activity dates."

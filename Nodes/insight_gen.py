@@ -1,0 +1,439 @@
+from typing import Dict, Any, List
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
+from langchain_openai import ChatOpenAI
+import pandas as pd
+import json
+
+class InsightGenerationNode:
+    """
+    Insight Generation Node for RCM Healthcare Chatbot
+    Analyzes Snowflake query results and generates meaningful insights and explanations
+    """
+    
+    def __init__(self):
+        self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
+    
+    def __call__(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Generate comprehensive insights from multiple Snowflake query results
+        
+        Args:
+            state: Current state containing aggregated data from multiple tasks
+            
+        Returns:
+            Updated state with generated insights and final response
+        """
+        # Check if we have aggregated data from multiple tasks
+        aggregated_data = state.get("aggregated_data", [])
+        workflow_status = state.get("workflow_status", "active")
+        main_task_queue = state.get("main_task_queue", [])
+        
+        # Determine if this is a multi-task scenario
+        total_tasks = len(main_task_queue)
+        completed_tasks = len(aggregated_data)
+        
+        print(f"[INSIGHT_GEN] Total tasks: {total_tasks}, Completed tasks: {completed_tasks}")
+        print(f"[INSIGHT_GEN] Workflow status: {workflow_status}")
+        
+        # Single task scenario (either 1 task or no aggregated data)
+        if total_tasks <= 1 or not aggregated_data:
+            print(f"[INSIGHT_GEN] Single task mode - generating insights for 1 task")
+            redshift_results = state.get("redshift_results", {})
+            print(f"[INSIGHT_GEN] Redshift results found: {redshift_results}")
+            print(f"[INSIGHT_GEN] Redshift results keys: {list(redshift_results.keys()) if redshift_results else 'None'}")
+            
+            if not redshift_results or redshift_results.get("status") == "failed":
+                error_msg = redshift_results.get("error", "No data available from Redshift")
+                final_response = f"I'm sorry, but I couldn't retrieve the requested data due to an error: {error_msg}"
+                
+                ai_message = AIMessage(content=final_response)
+                state["messages"].append(ai_message)
+                state["final_response"] = final_response
+                
+                print(f"[INSIGHT_GEN] Error case: {error_msg}")
+                return state
+            
+            # Single task mode - use existing logic
+            return self._generate_single_task_insights(state, redshift_results)
+        
+        # Multi-task scenario - check if all tasks are completed
+        if workflow_status != "ready_for_insights":
+            print(f"[INSIGHT_GEN] Waiting for all tasks to complete. Status: {workflow_status}")
+            return state
+        
+        print(f"[INSIGHT_GEN] Multi-task mode - generating comprehensive insights from {len(aggregated_data)} tasks")
+        return self._generate_multi_task_insights(state, aggregated_data)
+        
+        # Extract data and metadata
+        sql_query = snowflake_results.get("sql_query", "")
+        data = snowflake_results.get("data", pd.DataFrame())
+        row_count = snowflake_results.get("row_count", 0)
+        columns = snowflake_results.get("columns", [])
+        source = snowflake_results.get("source", "unknown")
+        
+        # Get original user query for context
+        messages = state.get("messages", [])
+        original_query = ""
+        for msg in messages:
+            if isinstance(msg, HumanMessage):
+                original_query = msg.content
+                break
+        
+        # Generate insights using LLM
+        insights = self._generate_insights(
+            original_query=original_query,
+            sql_query=sql_query,
+            data=data,
+            row_count=row_count,
+            columns=columns,
+            source=source
+        )
+        
+        # Create final response
+        final_response = self._create_final_response(insights, data, row_count)
+        
+        # Update state
+        state["insights"] = insights
+        state["final_response"] = final_response
+        
+        # Add to messages
+        ai_message = AIMessage(content=final_response)
+        state["messages"].append(ai_message)
+        
+        print(f"[INSIGHT_GEN] Generated insights for {row_count} rows")
+        print(f"[INSIGHT_GEN] Final response length: {len(final_response)} characters")
+        
+        return state
+    
+    def _generate_single_task_insights(self, state: Dict[str, Any], redshift_results: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Generate insights for a single task (original logic)
+        """
+        # Extract data and metadata
+        sql_query = redshift_results.get("sql_query", "")
+        data = redshift_results.get("data", pd.DataFrame())
+        row_count = redshift_results.get("row_count", 0)
+        columns = redshift_results.get("columns", [])
+        source = redshift_results.get("source", "unknown")
+        
+        # Get original user query for context
+        messages = state.get("messages", [])
+        original_query = ""
+        for msg in messages:
+            if isinstance(msg, HumanMessage):
+                original_query = msg.content
+                break
+        
+        # Generate insights using LLM
+        insights = self._generate_insights(
+            original_query=original_query,
+            sql_query=sql_query,
+            data=data,
+            row_count=row_count,
+            columns=columns,
+            source=source
+        )
+        
+        # Create final response
+        final_response = self._create_final_response(insights, data, row_count)
+        
+        # Update state
+        state["insights"] = insights
+        state["final_response"] = final_response
+        
+        # Add to messages
+        ai_message = AIMessage(content=final_response)
+        state["messages"].append(ai_message)
+        
+        print(f"[INSIGHT_GEN] Generated single task insights for {row_count} rows")
+        print(f"[INSIGHT_GEN] Final response length: {len(final_response)} characters")
+        
+        return state
+    
+    def _generate_multi_task_insights(self, state: Dict[str, Any], aggregated_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Generate comprehensive insights from multiple completed tasks
+        """
+        # Get original user query for context
+        messages = state.get("messages", [])
+        original_query = ""
+        for msg in messages:
+            if isinstance(msg, HumanMessage):
+                original_query = msg.content
+                break
+        
+        # Prepare comprehensive data summary
+        comprehensive_summary = self._prepare_multi_task_summary(aggregated_data)
+        
+        # Generate comprehensive insights
+        insights = self._generate_comprehensive_insights(original_query, comprehensive_summary, aggregated_data)
+        
+        # Create comprehensive final response
+        final_response = self._create_comprehensive_response(insights, aggregated_data)
+        
+        # Update state
+        state["insights"] = insights
+        state["final_response"] = final_response
+        
+        # Add to messages
+        ai_message = AIMessage(content=final_response)
+        state["messages"].append(ai_message)
+        
+        print(f"[INSIGHT_GEN] Generated comprehensive insights from {len(aggregated_data)} tasks")
+        print(f"[INSIGHT_GEN] Final response length: {len(final_response)} characters")
+        
+        return state
+    
+    def _generate_insights(self, original_query: str, sql_query: str, data: pd.DataFrame, 
+                          row_count: int, columns: list, source: str) -> Dict[str, Any]:
+        """
+        Generate insights from the data using LLM analysis
+        
+        Args:
+            original_query: User's original question
+            sql_query: SQL query that was executed
+            data: Results from Snowflake
+            row_count: Number of rows returned
+            columns: Column names
+            source: Source of the data (KPI or generated SQL)
+            
+        Returns:
+            Dictionary containing insights
+        """
+        # Prepare data summary for LLM
+        data_summary = self._prepare_data_summary(data, columns, row_count)
+        
+        # Create analysis prompt
+        prompt = f"""
+        Analyze this RCM data and provide 2-3 key business insights. Be concise and actionable.
+        
+        Data: {data_summary}
+        
+        Focus on:
+        - Notable patterns or trends in the actual numbers
+        - Specific business implications for RCM operations  
+        - 1-2 actionable recommendations if applicable
+        
+        Keep response under 150 words. Use bullet points. Don't repeat obvious information.
+        Do NOT include the user's question in your response.
+        """
+        
+        try:
+            response = self.llm.invoke(prompt)
+            insights_text = response.content.strip()
+            
+            return {
+                "analysis": insights_text,
+                "data_summary": data_summary,
+                "source": source,
+                "row_count": row_count,
+                "columns": columns,
+                "status": "success"
+            }
+        except Exception as e:
+            print(f"[INSIGHT_GEN] Error generating insights: {e}")
+            return {
+                "analysis": f"Analysis unavailable due to error: {str(e)}",
+                "data_summary": data_summary,
+                "source": source,
+                "row_count": row_count,
+                "columns": columns,
+                "status": "error"
+            }
+    
+    def _prepare_data_summary(self, data: pd.DataFrame, columns: list, row_count: int) -> str:
+        """
+        Calculate actual statistics and insights from the retrieved data
+        
+        Args:
+            data: DataFrame with results
+            columns: Column names
+            row_count: Number of rows
+            
+        Returns:
+            String with calculated insights from actual data
+        """
+        if row_count == 0:
+            return "No data returned from the query."
+        
+        insights = []
+        
+        # Calculate real statistics from the data
+        if not data.empty:
+            try:
+                # Numeric column analysis
+                numeric_cols = data.select_dtypes(include=['number']).columns
+                for col in numeric_cols:
+                    if data[col].notna().any():  # Skip if all null
+                        min_val = data[col].min()
+                        max_val = data[col].max()
+                        mean_val = data[col].mean()
+                        total_val = data[col].sum()
+                        
+                        insights.append(f"{col}: Total=${total_val:,.2f}, Range=${min_val:,.2f}-${max_val:,.2f}, Average=${mean_val:,.2f}")
+                
+                # Date/Time analysis
+                date_cols = data.select_dtypes(include=['datetime64', 'object']).columns
+                for col in date_cols:
+                    if 'date' in col.lower() and data[col].notna().any():
+                        try:
+                            # Try to convert to datetime if it's not already
+                            if data[col].dtype == 'object':
+                                date_series = pd.to_datetime(data[col], errors='coerce')
+                            else:
+                                date_series = data[col]
+                            
+                            date_series = date_series.dropna()
+                            if len(date_series) > 0:
+                                min_date = date_series.min()
+                                max_date = date_series.max()
+                                insights.append(f"{col}: From {min_date.strftime('%Y-%m-%d')} to {max_date.strftime('%Y-%m-%d')}")
+                        except:
+                            pass  # Skip if date parsing fails
+                
+                # Categorical analysis (top values)
+                categorical_cols = data.select_dtypes(include=['object']).columns
+                for col in categorical_cols:
+                    if 'date' not in col.lower() and data[col].notna().any():
+                        value_counts = data[col].value_counts().head(3)
+                        if len(value_counts) > 0:
+                            top_values = ", ".join([f"{val} ({count})" for val, count in value_counts.items()])
+                            insights.append(f"Top {col}: {top_values}")
+                
+            except Exception as e:
+                insights.append(f"Statistical analysis error: {str(e)}")
+        
+        return f"Dataset: {row_count:,} records\n" + "\n".join(insights[:8])  # Limit to 8 key insights
+    
+    def _create_final_response(self, insights: Dict[str, Any], data: pd.DataFrame, row_count: int) -> str:
+        """
+        Create a clean, concise response for the user
+        
+        Args:
+            insights: Generated insights dictionary
+            data: Query results
+            row_count: Number of rows
+            
+        Returns:
+            Clean response string
+        """
+        if insights["status"] == "error":
+            return f"Found {row_count:,} records but couldn't analyze them: {insights.get('analysis', 'Analysis error')}"
+        
+        # Just return the insights without extra formatting
+        return insights["analysis"]
+    
+    def _prepare_multi_task_summary(self, aggregated_data: List[Dict[str, Any]]) -> str:
+        """
+        Prepare a comprehensive summary of all task results
+        """
+        summary_parts = []
+        
+        for i, task_result in enumerate(aggregated_data):
+            task_description = task_result.get("task_description", f"Task {i+1}")
+            data = task_result.get("data", pd.DataFrame())
+            row_count = task_result.get("row_count", 0)
+            columns = task_result.get("columns", [])
+            
+            summary_parts.append(f"\n📊 Task {i+1}: {task_description}")
+            summary_parts.append(f"   Rows: {row_count:,} | Columns: {', '.join(columns)}")
+            
+            if not data.empty:
+                # Calculate basic stats for this task's data
+                numeric_cols = data.select_dtypes(include=['number']).columns
+                if len(numeric_cols) > 0:
+                    stats = []
+                    for col in numeric_cols[:3]:  # Limit to 3 key numeric columns
+                        if data[col].notna().any():
+                            total = data[col].sum()
+                            avg = data[col].mean()
+                            stats.append(f"{col}: Total=${total:,.2f}, Avg=${avg:,.2f}")
+                    if stats:
+                        summary_parts.append(f"   Key Metrics: {'; '.join(stats)}")
+        
+        return "\n".join(summary_parts)
+    
+    def _generate_comprehensive_insights(self, original_query: str, comprehensive_summary: str, 
+                                       aggregated_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Generate comprehensive insights from multiple task results
+        """
+        prompt = f"""
+        Analyze this comprehensive RCM data from multiple queries and provide business insights.
+        
+        Data Summary from {len(aggregated_data)} Tasks:
+        {comprehensive_summary}
+        
+        Provide a comprehensive analysis that:
+        1. **Overall Business Health**: What does this data tell us about current performance?
+        2. **Key Patterns**: What trends or patterns emerge across the different data sets?
+        3. **Department/Provider Insights**: How do different areas compare?
+        4. **Actionable Recommendations**: What should be done based on this analysis?
+        
+        Focus on:
+        - Cross-dataset insights and correlations
+        - Business implications for RCM operations
+        - Specific, data-driven recommendations
+        - Overall performance assessment
+        
+        Keep response under 300 words. Use bullet points for clarity.
+        Do NOT include the user's question in your response.
+        """
+        
+        try:
+            response = self.llm.invoke(prompt)
+            insights_text = response.content.strip()
+            
+            return {
+                "analysis": insights_text,
+                "comprehensive_summary": comprehensive_summary,
+                "task_count": len(aggregated_data),
+                "status": "success"
+            }
+        except Exception as e:
+            print(f"[INSIGHT_GEN] Error generating comprehensive insights: {e}")
+            return {
+                "analysis": f"Comprehensive analysis unavailable due to error: {str(e)}",
+                "comprehensive_summary": comprehensive_summary,
+                "task_count": len(aggregated_data),
+                "status": "error"
+            }
+    
+    def _create_comprehensive_response(self, insights: Dict[str, Any], aggregated_data: List[Dict[str, Any]]) -> str:
+        """
+        Create comprehensive response with all task data
+        """
+        if insights["status"] == "error":
+            return f"Retrieved data from {len(aggregated_data)} tasks but couldn't generate comprehensive analysis due to an error."
+        
+        # Check if this is actually a multi-task scenario
+        if len(aggregated_data) > 1:
+            response_parts = [
+                f"## Comprehensive Analysis ({len(aggregated_data)} Data Sources)",
+                "",
+                insights["analysis"],
+                "",
+                "---",
+                f"*Analysis based on {len(aggregated_data)} separate data queries*"
+            ]
+        else:
+            # Single task - use simpler header
+            response_parts = [
+                f"## Data Analysis",
+                "",
+                insights["analysis"],
+                "",
+                "---",
+                f"*Analysis based on retrieved data*"
+            ]
+        
+        return "\n".join(response_parts)
+
+def create_insight_gen_node():
+    """
+    Factory function to create an Insight Generation node
+    
+    Returns:
+        InsightGenerationNode instance
+    """
+    return InsightGenerationNode()

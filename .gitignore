@@ -1,0 +1,26 @@
+# Python virtual environment
+venv/
+ENV/
+env/
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment files
+.env
+.env.*
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+.__pycache__
+# VSCode settings (optional)
+.vscode/
+
+
+# Other cache or temp folders
+.cache/

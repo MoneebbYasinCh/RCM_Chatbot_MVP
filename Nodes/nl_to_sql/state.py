@@ -1,0 +1,14 @@
+from typing import Dict, Any, List, TypedDict, Annotated
+from langchain_core.messages import BaseMessage
+import operator
+
+class NLToSQLState(TypedDict):
+    """State for NL-to-SQL subgraph workflow"""
+    messages: Annotated[List[BaseMessage], operator.add]
+    task: str  # The original task/query
+    kpi_rag_results: List[Dict[str, Any]]  # Results from KPI RAG retrieval
+    metadata_rag_results: List[Dict[str, Any]]  # Results from metadata RAG retrieval
+    llm_check_result: Dict[str, Any]  # Result from LLM checker (can_kpi_answer: bool)
+    sql_query: str  # Generated SQL query
+    sql_check_result: Dict[str, Any]  # Result from SQL checker/corrector
+    final_response: str  # Final response to return 

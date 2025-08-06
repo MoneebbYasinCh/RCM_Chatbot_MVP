@@ -1,0 +1,31 @@
+# Core LangChain and LangGraph dependencies
+langchain
+langchain-openai
+langchain-core
+langgraph
+
+# OpenAI integration
+openai
+
+# Streamlit for the web interface
+streamlit
+
+# Data processing and analysis
+pandas
+numpy
+
+# Database and data storage
+snowflake-connector-python
+pinecone
+
+# Environment and configuration
+python-dotenv
+
+# File handling
+openpyxl
+
+
+matplotlib
+networkx
+ipython
+
