@@ -18,8 +18,24 @@ class SQLCheckerNode:
             col_name = col.get('column_name', '')
             description = col.get('description', '')
             data_type = col.get('data_type', '')
+            primary_key = col.get('primary_key', '')
+            foreign_key = col.get('foreign_key', '')
+            unique_values = col.get('unique_values', '')
+            top_3_values = col.get('top_3_values', '')
             
-            col_info = f"- {col_name} ({data_type}): {description}"
+            # Format column info (same as SQL generator)
+            col_info = f"- {col_name} ({data_type})"
+            if description:
+                col_info += f": {description}"
+            if primary_key:
+                col_info += " [Primary Key]"
+            if foreign_key:
+                col_info += f" [Foreign Key: {foreign_key}]"
+            if unique_values:
+                col_info += f" | Unique values: {unique_values}"
+            if top_3_values:
+                col_info += f" | Top 3 values: {top_3_values}"
+            
             formatted_columns.append(col_info)
         
         return "\n".join(formatted_columns)

@@ -21,12 +21,23 @@ class RCMState(TypedDict):
     # Completed tasks
     completed_tasks: List[Dict[str, Any]]
     
-    # Snowflake results
+    # Database results
     snowflake_results: Dict[str, Any]
+    redshift_results: Dict[str, Any]  # Redshift query results
+    
+    # Dual query results
+    dual_query_results: Dict[str, Any]
+    dual_query_analysis: str
+    
+    # Error handling
+    error_message: str
     
     # Multi-task data aggregation
     aggregated_data: List[Dict[str, Any]]  # Store data from multiple tasks
     task_results: Dict[str, Any]  # Store results from each completed task
+    
+    # Insights
+    insights: Dict[str, Any]
     
     # Final response
     final_response: str

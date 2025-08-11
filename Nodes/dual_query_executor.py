@@ -154,11 +154,17 @@ class DualQueryExecutor:
         """
         Execute multiple interpretations of the query if applicable
         """
-        sql_query = state.get("sql_query", "")
-        task = state.get("task", "")
-        metadata_results = state.get("metadata_rag_results", [])
+        # Get SQL query from nl_to_sql_state
+        nl_to_sql_state = state.get("nl_to_sql_state", {})
+        sql_query = nl_to_sql_state.get("sql_query", "")
+        task = nl_to_sql_state.get("task", "")
+        metadata_results = nl_to_sql_state.get("metadata_rag_results", [])
+        
+        print(f"[DUAL_QUERY] SQL query from nl_to_sql_state: {sql_query}")
+        print(f"[DUAL_QUERY] Task from nl_to_sql_state: {task}")
         
         if not sql_query:
+            print(f"[DUAL_QUERY] No SQL query found, returning state unchanged")
             return state
         
         # Detect dual interpretations with metadata
@@ -166,6 +172,7 @@ class DualQueryExecutor:
         
         if len(interpretations) < 2:
             # No dual interpretation needed, proceed normally
+            print(f"[DUAL_QUERY] No dual interpretations needed, proceeding normally")
             return state
         
         print(f"[DUAL_QUERY] Detected {len(interpretations)} interpretations for task: {task}")
@@ -184,9 +191,12 @@ class DualQueryExecutor:
         successful_results = [r for r in results if r["status"] == "success"]
         if successful_results:
             primary_result = successful_results[0]
-            state["sql_query"] = primary_result["sql"]
-            state["data"] = primary_result["data"]
-            state["row_count"] = primary_result["row_count"]
+            # Update the nl_to_sql_state with the primary result
+            if "nl_to_sql_state" not in state:
+                state["nl_to_sql_state"] = {}
+            state["nl_to_sql_state"]["sql_query"] = primary_result["sql"]
+            state["nl_to_sql_state"]["data"] = primary_result["data"]
+            state["nl_to_sql_state"]["row_count"] = primary_result["row_count"]
         
         # Add analysis to messages
         if analysis:

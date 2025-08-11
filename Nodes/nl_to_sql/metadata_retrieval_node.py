@@ -67,7 +67,7 @@ class MetadataRetrievalNode:
             return []
     
     def _create_search_descriptions(self, task: str, current_columns: List[str]) -> List[str]:
-        """LLM creates specific search descriptions for what's still needed"""
+        """LLM creates atomic, non-overlapping column descriptions"""
         
         column_names = [col.get('column_name', '') for col in current_columns]
         
@@ -75,24 +75,46 @@ class MetadataRetrievalNode:
         Task: {task}
         Current columns: {column_names}
         
-        Analyze what the user is asking for and create search descriptions for the specific columns they need.
+        Create 2-3 atomic, non-overlapping column descriptions. Each description should represent exactly ONE specific column needed.
         
-        Think about:
-        - What are they counting/measuring? (claims, payments, patients, etc.)
-        - What are they filtering by? (status, date, procedure, department, etc.)
-        - What time period are they asking about? (2025, last month, etc.)
+        RULES:
+        - Each description = ONE column
+        - No overlapping or redundant descriptions
+        - Be specific about the column type needed
+        - Focus on the exact data element required
         
-        Create 2-3 specific search descriptions that would find the exact columns needed for this query.
+        EXAMPLES:
         
-        Examples:
-        - "claim status and closure date columns for filtering closed claims"
-        - "procedure code columns for filtering specific CPT codes"
-        - "claim identification columns for counting distinct claims"
-        - "last action date columns for status-based time filtering"
-        - "service date columns for service-based time filtering"
-        - "creation date columns for record creation time filtering"
+        For "How many closed claims in 2025?":
+        ✅ GOOD (atomic, specific):
+        - "column for claim status (open/closed)"
+        - "column for claim closure date"
+        - "column for claim ID (for counting)"
         
-        Return only the search descriptions, one per line:
+        ❌ BAD (overlapping, vague):
+        - "claim status and closure date columns"
+        - "columns for filtering closed claims"
+        - "claim identification columns"
+        
+        For "Show payments for procedure 99442":
+        ✅ GOOD:
+        - "column for procedure code"
+        - "column for payment amount"
+        - "column for claim ID"
+        
+        For "Claims by department in March":
+        ✅ GOOD:
+        - "column for department ID"
+        - "column for claim creation date"
+        - "column for claim ID"
+        
+        For "Patients with pending claims":
+        ✅ GOOD:
+        - "column for patient ID"
+        - "column for claim status"
+        - "column for claim ID"
+        
+        Return only the descriptions, one per line:
         """
         
         response = self.llm.invoke(prompt)
@@ -103,24 +125,36 @@ class MetadataRetrievalNode:
         """LLM checks if we have all columns needed for the task"""
         
         column_names = [col.get('column_name', '') for col in columns]
+        column_descriptions = [f"{col.get('column_name', '')}: {col.get('description', '')}" for col in columns]
         
         prompt = f"""
         Task: {task}
         Available columns: {column_names}
+        Column details: {column_descriptions}
         
-        Analyze if we have the right columns to answer the user's specific question.
+        Check if we have ALL the specific columns needed to answer this exact question.
         
-        Think about what the user is asking for:
-        - What are they counting/measuring? (claims, payments, patients, etc.)
-        - What are they filtering by? (status, date, procedure, department, etc.)
-        - What time period are they asking about? (2025, last month, etc.)
+        REQUIRED COLUMNS CHECKLIST:
+        1. **MEASUREMENT COLUMN**: Do we have a column to count/measure what they're asking for?
+           - For counting claims: need claim ID column
+           - For summing payments: need payment amount column
+           - For counting patients: need patient ID column
         
-        Check if we have columns that can:
-        1. Measure what they're asking for (e.g., claim IDs for counting claims)
-        2. Filter by the criteria they mentioned (e.g., status for "closed", date for "2025")
-        3. Filter by specific values they mentioned (e.g., procedure codes for "99442")
+        2. **FILTER COLUMNS**: Do we have columns to filter by their criteria?
+           - For "closed claims": need status column that indicates open/closed
+           - For "2025": need date column (creation, closure, service date)
+           - For "procedure 99442": need procedure code column
+           - For "department X": need department column
         
-        Do we have the right columns to give them the exact answer they're looking for?
+        3. **SPECIFIC VALUE COLUMNS**: Do we have columns for any specific values mentioned?
+           - Procedure codes, department IDs, status values, etc.
+        
+        EXAMPLES:
+        - "How many closed claims in 2025?" needs: claim ID (count) + status (filter closed) + date (filter 2025)
+        - "Payments for procedure 99442" needs: payment amount (sum) + procedure code (filter) + claim ID (group)
+        - "Patients with pending claims" needs: patient ID (count) + status (filter pending) + claim ID (link)
+        
+        Do we have ALL the required columns to answer this specific question?
         
         Respond with only: YES or NO
         """
@@ -154,18 +188,19 @@ class MetadataRetrievalNode:
             search_descriptions = self._create_search_descriptions(task, all_columns)
             print(f"Search descriptions: {search_descriptions}")
             
-            # Step 2: Retrieve top 2 columns for each description
+            # Step 2: Retrieve top 4 columns for each description
             new_columns = []
             for description in search_descriptions:
-                columns = self._retrieve_metadata(description, top_k=2)
+                columns = self._retrieve_metadata(description, top_k=4)
                 new_columns.extend(columns)
-                print(f"Retrieved {len(columns)} columns for '{description}'")
+                col_names = [col.get('column_name', '') for col in columns]
+                print(f"Retrieved {len(columns)} columns for '{description}': {col_names}")
             
             # Step 3: Add new columns to collection
             all_columns.extend(new_columns)
             all_columns = self._deduplicate_columns(all_columns)
-            
-            print(f"Total columns so far: {len(all_columns)}")
+            all_col_names = [col.get('column_name', '') for col in all_columns]
+            print(f"Total columns so far: {len(all_columns)} | Names: {all_col_names}")
             
             # Step 4: Ask LLM if we have enough
             is_complete = self._check_completeness(task, all_columns)
@@ -174,7 +209,7 @@ class MetadataRetrievalNode:
             if is_complete:
                 print("✅ Metadata retrieval complete!")
                 break
-                
+            
             search_iterations += 1
         
         if search_iterations >= max_iterations:

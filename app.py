@@ -173,12 +173,18 @@ def main():
                         inputs = {"messages": [HumanMessage(content=user_input)]}
                         result = graph.invoke(inputs, config)
                         
+                        # Debug: Print what's in the result
+                        print(f"[APP] Result keys: {list(result.keys())}")
+                        print(f"[APP] Redshift results: {result.get('redshift_results', 'NOT_FOUND')}")
+                        print(f"[APP] Final response: {result.get('final_response', 'NOT_FOUND')}")
+                        
                         # Check for final response from insight generation first
                         final_response = result.get("final_response")
                         if final_response:
-                            # Check for aggregated data from multiple tasks
+                            # Check for data from various sources
                             aggregated_data = result.get("aggregated_data", [])
                             snowflake_results = result.get("snowflake_results", {})
+                            redshift_results = result.get("redshift_results", {})
                             dual_query_analysis = result.get("dual_query_analysis", "")
                             message_content = final_response
                             
@@ -211,7 +217,23 @@ def main():
                                     "aggregated_data": aggregated_data
                                 })
                             
-                            # Handle single task data display (backward compatibility)
+                            # Handle Redshift results (primary data source)
+                            elif redshift_results and redshift_results.get("status") == "success":
+                                data = redshift_results.get("data")
+                                if data is not None and hasattr(data, 'empty') and not data.empty:
+                                    # Add data summary to message content
+                                    message_content += f"\n\n---\n\n**📊 Retrieved Data:**\n"
+                                    message_content += f"Rows: {len(data):,} | Columns: {len(data.columns)}\n\n"
+                                
+                                # Store message with Redshift data
+                                st.session_state.messages.append({
+                                    "role": "assistant", 
+                                    "content": message_content,
+                                    "has_data": redshift_results.get("status") == "success",
+                                    "data": data if 'data' in locals() and not data.empty else None
+                                })
+                            
+                            # Handle single task data display (backward compatibility for Snowflake)
                             elif snowflake_results and snowflake_results.get("status") == "success":
                                 data = snowflake_results.get("data")
                                 if data is not None and hasattr(data, 'empty') and not data.empty:

@@ -41,6 +41,9 @@ class InsightGenerationNode:
             redshift_results = state.get("redshift_results", {})
             print(f"[INSIGHT_GEN] Redshift results found: {redshift_results}")
             print(f"[INSIGHT_GEN] Redshift results keys: {list(redshift_results.keys()) if redshift_results else 'None'}")
+            print(f"[INSIGHT_GEN] Redshift results type: {type(redshift_results)}")
+            print(f"[INSIGHT_GEN] Redshift results empty: {not redshift_results}")
+            print(f"[INSIGHT_GEN] Redshift status: {redshift_results.get('status', 'NO_STATUS')}")
             
             if not redshift_results or redshift_results.get("status") == "failed":
                 error_msg = redshift_results.get("error", "No data available from Redshift")
@@ -107,7 +110,7 @@ class InsightGenerationNode:
     
     def _generate_single_task_insights(self, state: Dict[str, Any], redshift_results: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Generate insights for a single task (original logic)
+        Generate insights for a single task with context-aware analysis
         """
         # Extract data and metadata
         sql_query = redshift_results.get("sql_query", "")
@@ -116,22 +119,24 @@ class InsightGenerationNode:
         columns = redshift_results.get("columns", [])
         source = redshift_results.get("source", "unknown")
         
-        # Get original user query for context
-        messages = state.get("messages", [])
-        original_query = ""
-        for msg in messages:
-            if isinstance(msg, HumanMessage):
-                original_query = msg.content
-                break
+        # Get original user query from nl_to_sql_state
+        nl_to_sql_state = state.get("nl_to_sql_state", {})
+        original_query = nl_to_sql_state.get("task", "")
         
-        # Generate insights using LLM
-        insights = self._generate_insights(
+        # Get metadata and KPI context
+        metadata_results = nl_to_sql_state.get("metadata_rag_results", [])
+        kpi_results = nl_to_sql_state.get("kpi_rag_results", [])
+        
+        # Generate insights using LLM with full context
+        insights = self._generate_insights_with_context(
             original_query=original_query,
             sql_query=sql_query,
             data=data,
             row_count=row_count,
             columns=columns,
-            source=source
+            source=source,
+            metadata_results=metadata_results,
+            kpi_results=kpi_results
         )
         
         # Create final response
@@ -154,19 +159,22 @@ class InsightGenerationNode:
         """
         Generate comprehensive insights from multiple completed tasks
         """
-        # Get original user query for context
-        messages = state.get("messages", [])
-        original_query = ""
-        for msg in messages:
-            if isinstance(msg, HumanMessage):
-                original_query = msg.content
-                break
+        # Get original user query from nl_to_sql_state
+        nl_to_sql_state = state.get("nl_to_sql_state", {})
+        original_query = nl_to_sql_state.get("task", "")
+        
+        # Get metadata and KPI context
+        metadata_results = nl_to_sql_state.get("metadata_rag_results", [])
+        kpi_results = nl_to_sql_state.get("kpi_rag_results", [])
         
         # Prepare comprehensive data summary
         comprehensive_summary = self._prepare_multi_task_summary(aggregated_data)
         
-        # Generate comprehensive insights
-        insights = self._generate_comprehensive_insights(original_query, comprehensive_summary, aggregated_data)
+        # Generate comprehensive insights with context
+        insights = self._generate_comprehensive_insights_with_context(
+            original_query, comprehensive_summary, aggregated_data, 
+            metadata_results, kpi_results
+        )
         
         # Create comprehensive final response
         final_response = self._create_comprehensive_response(insights, aggregated_data)
@@ -184,18 +192,21 @@ class InsightGenerationNode:
         
         return state
     
-    def _generate_insights(self, original_query: str, sql_query: str, data: pd.DataFrame, 
-                          row_count: int, columns: list, source: str) -> Dict[str, Any]:
+    def _generate_insights_with_context(self, original_query: str, sql_query: str, data: pd.DataFrame, 
+                                      row_count: int, columns: list, source: str, 
+                                      metadata_results: List[Dict], kpi_results: List[Dict]) -> Dict[str, Any]:
         """
-        Generate insights from the data using LLM analysis
+        Generate intelligent, context-aware insights based on the original user question
         
         Args:
             original_query: User's original question
             sql_query: SQL query that was executed
-            data: Results from Snowflake
+            data: Results from Redshift
             row_count: Number of rows returned
             columns: Column names
-            source: Source of the data (KPI or generated SQL)
+            source: Source of the data
+            metadata_results: Metadata context from retrieval
+            kpi_results: KPI context if available
             
         Returns:
             Dictionary containing insights
@@ -203,19 +214,69 @@ class InsightGenerationNode:
         # Prepare data summary for LLM
         data_summary = self._prepare_data_summary(data, columns, row_count)
         
-        # Create analysis prompt
+        # Add debug output to see the actual data
+        print(f"[INSIGHT_GEN] Debug - Actual data shape: {data.shape}")
+        print(f"[INSIGHT_GEN] Debug - Data columns: {list(data.columns)}")
+        print(f"[INSIGHT_GEN] Debug - First few rows of data:")
+        print(data.head())
+        print(f"[INSIGHT_GEN] Debug - Data summary: {data_summary}")
+        
+        # Format metadata context
+        metadata_context = ""
+        if metadata_results:
+            metadata_context = "\n".join([
+                f"- {col.get('column_name', '')}: {col.get('description', '')}"
+                for col in metadata_results
+            ])
+        
+        # Format KPI context
+        kpi_context = ""
+        if kpi_results:
+            kpi_context = f"KPI Context: {kpi_results[0].get('description', '') if kpi_results else ''}"
+        
+        # Create intelligent analysis prompt
         prompt = f"""
-        Analyze this RCM data and provide 2-3 key business insights. Be concise and actionable.
+        You are an expert RCM analyst. Analyze the data and provide insights that directly address the user's original question.
         
-        Data: {data_summary}
+        USER'S ORIGINAL QUESTION: "{original_query}"
         
-        Focus on:
-        - Notable patterns or trends in the actual numbers
-        - Specific business implications for RCM operations  
-        - 1-2 actionable recommendations if applicable
+        SQL QUERY EXECUTED: {sql_query}
         
-        Keep response under 150 words. Use bullet points. Don't repeat obvious information.
-        Do NOT include the user's question in your response.
+        ACTUAL DATA (first 5 rows):
+        {data.head().to_string()}
+        
+        DATA SUMMARY: {data_summary}
+        
+        METADATA CONTEXT: {metadata_context}
+        
+        KPI CONTEXT: {kpi_context}
+        
+        ANALYSIS REQUIREMENTS:
+        1. **Read the ACTUAL DATA values** - Look at the actual numbers in the data, not just the summary
+        2. **Answer the user's specific question** - Don't provide generic insights that don't address what they asked
+        3. **Be relevant and specific** - If they asked about closed claims in 2025, focus on that, not general trends
+        4. **Avoid redundant information** - Don't repeat what the data obviously shows (e.g., "there are X claims")
+        5. **Provide context when helpful** - Explain what the numbers mean in business terms
+        6. **Only add insights if they add value** - If the data is straightforward, just answer the question clearly
+        
+        CRITICAL: Look at the ACTUAL DATA values in the table above, not just the summary statistics.
+        
+        EXAMPLES:
+        - If user asks "How many closed claims in 2025?" and the data shows 1,234 in the first row:
+          ✅ "There were 1,234 closed claims in 2025."
+          ❌ "The data shows 1,234 claims. This represents a significant volume of closed claims..."
+        
+        - If user asks "Show me payments for procedure 99442" and the data shows $50,000 total:
+          ✅ "Total payments for procedure 99442: $50,000 across X claims."
+          ❌ "The data reveals payment patterns. The total amount is $50,000..."
+        
+        RESPONSE FORMAT:
+        - If the user asked a simple question, give a direct answer based on the actual data values
+        - If the data reveals something interesting or unexpected, mention it briefly
+        - If business context would be helpful, add it
+        - Keep it concise and relevant to what they actually asked
+        
+        Generate your response:
         """
         
         try:
@@ -228,7 +289,9 @@ class InsightGenerationNode:
                 "source": source,
                 "row_count": row_count,
                 "columns": columns,
-                "status": "success"
+                "status": "success",
+                "original_query": original_query,
+                "sql_query": sql_query
             }
         except Exception as e:
             print(f"[INSIGHT_GEN] Error generating insights: {e}")
@@ -238,7 +301,9 @@ class InsightGenerationNode:
                 "source": source,
                 "row_count": row_count,
                 "columns": columns,
-                "status": "error"
+                "status": "error",
+                "original_query": original_query,
+                "sql_query": sql_query
             }
     
     def _prepare_data_summary(self, data: pd.DataFrame, columns: list, row_count: int) -> str:
@@ -353,31 +418,51 @@ class InsightGenerationNode:
         
         return "\n".join(summary_parts)
     
-    def _generate_comprehensive_insights(self, original_query: str, comprehensive_summary: str, 
-                                       aggregated_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _generate_comprehensive_insights_with_context(self, original_query: str, comprehensive_summary: str, 
+                                                    aggregated_data: List[Dict[str, Any]], 
+                                                    metadata_results: List[Dict], kpi_results: List[Dict]) -> Dict[str, Any]:
         """
-        Generate comprehensive insights from multiple task results
+        Generate comprehensive insights from multiple task results with context
         """
-        prompt = f"""
-        Analyze this comprehensive RCM data from multiple queries and provide business insights.
+        # Format metadata context
+        metadata_context = ""
+        if metadata_results:
+            metadata_context = "\n".join([
+                f"- {col.get('column_name', '')}: {col.get('description', '')}"
+                for col in metadata_results
+            ])
         
-        Data Summary from {len(aggregated_data)} Tasks:
+        # Format KPI context
+        kpi_context = ""
+        if kpi_results:
+            kpi_context = f"KPI Context: {kpi_results[0].get('description', '') if kpi_results else ''}"
+        
+        prompt = f"""
+        You are an expert RCM analyst. Analyze the comprehensive data and provide insights that directly address the user's original question.
+        
+        USER'S ORIGINAL QUESTION: "{original_query}"
+        
+        DATA SUMMARY FROM {len(aggregated_data)} TASKS:
         {comprehensive_summary}
         
-        Provide a comprehensive analysis that:
-        1. **Overall Business Health**: What does this data tell us about current performance?
-        2. **Key Patterns**: What trends or patterns emerge across the different data sets?
-        3. **Department/Provider Insights**: How do different areas compare?
-        4. **Actionable Recommendations**: What should be done based on this analysis?
+        METADATA CONTEXT: {metadata_context}
         
-        Focus on:
-        - Cross-dataset insights and correlations
-        - Business implications for RCM operations
-        - Specific, data-driven recommendations
-        - Overall performance assessment
+        KPI CONTEXT: {kpi_context}
         
-        Keep response under 300 words. Use bullet points for clarity.
-        Do NOT include the user's question in your response.
+        ANALYSIS REQUIREMENTS:
+        1. **Answer the user's specific question** - Focus on what they actually asked for
+        2. **Be relevant and specific** - Don't provide generic insights that don't address their question
+        3. **Avoid redundant information** - Don't repeat obvious data points
+        4. **Provide cross-dataset insights** - If multiple datasets reveal patterns, mention them
+        5. **Only add insights if they add value** - If the data is straightforward, just answer clearly
+        
+        RESPONSE FORMAT:
+        - If the user asked a simple question, give a direct answer
+        - If the data reveals interesting patterns across multiple datasets, mention them briefly
+        - If business context would be helpful, add it
+        - Keep it concise and relevant to what they actually asked
+        
+        Generate your response:
         """
         
         try:
@@ -388,7 +473,8 @@ class InsightGenerationNode:
                 "analysis": insights_text,
                 "comprehensive_summary": comprehensive_summary,
                 "task_count": len(aggregated_data),
-                "status": "success"
+                "status": "success",
+                "original_query": original_query
             }
         except Exception as e:
             print(f"[INSIGHT_GEN] Error generating comprehensive insights: {e}")
@@ -396,7 +482,8 @@ class InsightGenerationNode:
                 "analysis": f"Comprehensive analysis unavailable due to error: {str(e)}",
                 "comprehensive_summary": comprehensive_summary,
                 "task_count": len(aggregated_data),
-                "status": "error"
+                "status": "error",
+                "original_query": original_query
             }
     
     def _create_comprehensive_response(self, insights: Dict[str, Any], aggregated_data: List[Dict[str, Any]]) -> str:

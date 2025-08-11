@@ -43,6 +43,7 @@ class RedshiftNode:
         # Get SQL from NL-to-SQL subgraph state
         nl_to_sql_state = state.get("nl_to_sql_state", {})
         print(f"[REDSHIFT] NL-to-SQL state keys: {list(nl_to_sql_state.keys())}")
+        print(f"[REDSHIFT] Full nl_to_sql_state: {nl_to_sql_state}")
         
         sql_query = nl_to_sql_state.get("sql_query")
         print(f"[REDSHIFT] SQL query from subgraph: {sql_query}")
@@ -58,7 +59,10 @@ class RedshiftNode:
                 print(f"[REDSHIFT] Using KPI SQL from early exit: {sql_query}")
             else:
                 print(f"[REDSHIFT] No SQL query found in either location")
-                state["redshift_results"] = {"error": "No SQL query provided from NL-to-SQL subgraph or KPI"}
+                state["redshift_results"] = {
+                    "error": "No SQL query provided from NL-to-SQL subgraph or KPI",
+                    "status": "failed"
+                }
                 return state
         
         print(f"[REDSHIFT] Executing SQL query: {sql_query}")
@@ -68,10 +72,11 @@ class RedshiftNode:
         
         # Store results in state
         state["redshift_results"] = {
-            "data": results_df.to_dict('records'),
+            "data": results_df,  # Store DataFrame directly
             "row_count": len(results_df),
             "columns": list(results_df.columns),
-            "sql_query": sql_query
+            "sql_query": sql_query,
+            "status": "success"  # Add status field
         }
         
         print(f"[REDSHIFT] Query executed successfully. Rows: {len(results_df)}, Columns: {list(results_df.columns)}")
