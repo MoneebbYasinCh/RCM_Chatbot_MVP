@@ -261,6 +261,19 @@ class InsightGenerationNode:
         
         CRITICAL: Look at the ACTUAL DATA values in the table above, not just the summary statistics.
         
+        AGGREGATION DETECTION:
+        If the user asks for:
+        - "sum of all rows" → Calculate and show the total sum across all data
+        - "total sum" → Calculate and show the total sum across all data
+        - "sum of all [column]" → Calculate and show the total sum of that specific column
+        - "overall total" → Calculate and show the grand total
+        
+        When aggregation is requested:
+        1. **Calculate the total sum** of the relevant numeric columns
+        2. **Show the total first** - this is what they asked for
+        3. **Then show sample data** if it's helpful for context
+        4. **Use the actual calculated totals**, not just the first few rows
+        
         EXAMPLES:
         - If user asks "How many closed claims in 2025?" and the data shows 1,234 in the first row:
           ✅ "There were 1,234 closed claims in 2025."
@@ -270,11 +283,19 @@ class InsightGenerationNode:
           ✅ "Total payments for procedure 99442: $50,000 across X claims."
           ❌ "The data reveals payment patterns. The total amount is $50,000..."
         
+        - If user asks "sum of all rows" and data has 13,764 rows with payment amounts:
+          ✅ "The total sum of all 13,764 rows is $X,XXX,XXX.XX. Here are the first 5 rows for reference: [list first 5 rows]"
+          ❌ "The first 5 rows show payments of $X,XXX.XX, $X,XXX.XX, etc."
+        
         RESPONSE FORMAT:
-        - If the user asked a simple question, give a direct answer based on the actual data values
+        - Write in simple, clear sentences without any markdown formatting (no **bold**, *italic*, etc.)
+        - Use proper spacing between sentences and paragraphs
+        - If the user asked for a total sum, show the total FIRST, then provide context
+        - If the user asked for grouped data, show the grouped results with explanations
         - If the data reveals something interesting or unexpected, mention it briefly
         - If business context would be helpful, add it
         - Keep it concise and relevant to what they actually asked
+        - Use plain text only - no special formatting characters
         
         Generate your response:
         """
@@ -457,10 +478,13 @@ class InsightGenerationNode:
         5. **Only add insights if they add value** - If the data is straightforward, just answer clearly
         
         RESPONSE FORMAT:
+        - Write in simple, clear sentences without any markdown formatting (no **bold**, *italic*, etc.)
+        - Use proper spacing between sentences and paragraphs
         - If the user asked a simple question, give a direct answer
         - If the data reveals interesting patterns across multiple datasets, mention them briefly
         - If business context would be helpful, add it
         - Keep it concise and relevant to what they actually asked
+        - Use plain text only - no special formatting characters
         
         Generate your response:
         """

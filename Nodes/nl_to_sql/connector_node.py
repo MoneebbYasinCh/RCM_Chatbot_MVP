@@ -5,15 +5,10 @@ from langchain_core.messages import HumanMessage
 class ConnectorNode:
     """Node that transfers task from main state to subgraph internal state"""
     
-    def __call__(self, state: NLToSQLState) -> NLToSQLState:
+    def __call__(self, state: NLToSQLState) -> Dict[str, Any]:
         """
-        Transfer task from main state to subgraph state
-        
-        Args:
-            state: Current subgraph state
-            
-        Returns:
-            Updated state with task properly set
+        Transfer task from main state to subgraph state. Return only the updated 'task' key to avoid
+        concurrent updates to unrelated keys when downstream branches run in parallel.
         """
         # Get the task from the main state (if available)
         messages = state.get("messages", [])
@@ -36,5 +31,6 @@ class ConnectorNode:
                     state["task"] = task
                     break
         
-        print(f"[CONNECTOR] Final task in state: {state.get('task', 'NO TASK')}")
-        return state 
+        final_task = state.get('task', 'NO TASK')
+        print(f"[CONNECTOR] Final task in state: {final_task}")
+        return {"task": final_task}

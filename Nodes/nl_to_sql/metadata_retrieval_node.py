@@ -4,6 +4,7 @@ from langchain_openai import ChatOpenAI
 from openai import OpenAI
 from pinecone import Pinecone
 from dotenv import load_dotenv
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from .state import NLToSQLState
 
 # Load environment variables
@@ -22,6 +23,11 @@ class MetadataRetrievalNode:
         self.pc = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
         self.index_name = os.getenv("PINECONE_INDEX_NAME_2", "metadata-activityfact")
         self.index = self.pc.Index(self.index_name)
+        
+        # Local storage for metadata results to avoid concurrent state writes
+        self._local_metadata_results = None
+        self._local_metadata_ready = False
+        self._local_task = None
     
     def _create_embedding(self, text: str) -> List[float]:
         """Create embedding for text using OpenAI"""
@@ -188,13 +194,28 @@ class MetadataRetrievalNode:
             search_descriptions = self._create_search_descriptions(task, all_columns)
             print(f"Search descriptions: {search_descriptions}")
             
-            # Step 2: Retrieve top 4 columns for each description
+            # Step 2: Retrieve top 4 columns for each description in parallel
             new_columns = []
-            for description in search_descriptions:
-                columns = self._retrieve_metadata(description, top_k=4)
-                new_columns.extend(columns)
-                col_names = [col.get('column_name', '') for col in columns]
-                print(f"Retrieved {len(columns)} columns for '{description}': {col_names}")
+            
+            # Run all vector searches in parallel using ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                # Submit all search tasks
+                future_to_description = {
+                    executor.submit(self._retrieve_metadata, description, 4): description 
+                    for description in search_descriptions
+                }
+                
+                # Collect results as they complete
+                for future in as_completed(future_to_description):
+                    description = future_to_description[future]
+                    try:
+                        columns = future.result()
+                        new_columns.extend(columns)
+                        col_names = [col.get('column_name', '') for col in columns]
+                        print(f"Retrieved {len(columns)} columns for '{description}': {col_names}")
+                    except Exception as e:
+                        print(f"Error retrieving metadata for '{description}': {e}")
+                        # Continue with other results even if one fails
             
             # Step 3: Add new columns to collection
             all_columns.extend(new_columns)
@@ -217,22 +238,47 @@ class MetadataRetrievalNode:
         
         return all_columns
     
-    def __call__(self, state: NLToSQLState) -> NLToSQLState:
-        """Iterative metadata retrieval node"""
+    def __call__(self, state: NLToSQLState) -> Dict[str, Any]:
+        """Iterative metadata retrieval node - stores results locally until KPI path completes"""
         task = state.get("task", "")
-        
+
+        # If this is a different task, clear local cache
+        if self._local_task != task:
+            self._local_metadata_results = None
+            self._local_metadata_ready = False
+            self._local_task = task
+
+        # Fast path: if metadata already computed locally, return empty dict (don't write to state yet)
+        if self._local_metadata_ready and self._local_metadata_results is not None:
+            return {}
+
+        # If no task, return empty
         if not task:
             print("No task provided for metadata retrieval")
-            state["metadata_rag_results"] = []
-            return state
-        
-        # Get columns iteratively
+            self._local_metadata_results = []
+            self._local_metadata_ready = True
+            return {}
+
+        # Get columns iteratively and store locally
         retrieved_columns = self._iterative_metadata_retrieval(task)
-        
+
         print(f"\nFinal metadata retrieval results:")
         print(f"Retrieved {len(retrieved_columns)} columns")
         for col in retrieved_columns:
             print(f"  - {col.get('column_name', '')}: {col.get('description', '')} (score: {col.get('score', 0):.3f})")
+
+        # Store results locally, don't write to state yet
+        self._local_metadata_results = retrieved_columns
+        self._local_metadata_ready = True
         
-        state["metadata_rag_results"] = retrieved_columns
-        return state 
+        # Return empty dict - we'll write to state when called from the join point
+        return {}
+
+    def get_local_results(self) -> Dict[str, Any]:
+        """Get locally stored metadata results - called from join point"""
+        if self._local_metadata_ready and self._local_metadata_results is not None:
+            return {
+                "metadata_rag_results": self._local_metadata_results,
+                "metadata_ready": True
+            }
+        return {"metadata_rag_results": [], "metadata_ready": False}

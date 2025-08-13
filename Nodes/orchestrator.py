@@ -1,4 +1,4 @@
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Tuple
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage
 from langchain_openai import ChatOpenAI
 import json
@@ -11,7 +11,7 @@ class RCMOrchestrator:
     """
     
     def __init__(self):
-        self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)  # Lower temp for more consistent routing decisions
+        self.llm = ChatOpenAI(model="gpt-3.5-turbo", temperature=0.3)  # Faster model for routing decisions
         self.task_categories = {
             "claims": ["claim", "claims", "billing", "payment", "denial", "appeal"],
             "eligibility": ["eligibility", "coverage", "benefits", "insurance", "verification"],
@@ -19,6 +19,32 @@ class RCMOrchestrator:
             "scheduling": ["appointment", "schedule", "booking", "visit"],
             "general": ["help", "assist", "question", "information"]
         }
+        # Sliding conversation history configuration
+        self.max_history_messages: int = 12   # unused (history no longer trimmed)
+        self.max_history_chars: int = 6000    # unused (history no longer trimmed)
+
+    def _build_sliding_history(self, messages: List[BaseMessage]) -> List[BaseMessage]:
+        """Return full conversation history without trimming."""
+        return messages or []
+
+    def _format_history_as_text(self, messages: List[BaseMessage]) -> str:
+        """Format a brief human-readable history section from a small window."""
+        if not messages:
+            return ""
+        lines: List[str] = []
+        for msg in messages:
+            role = "User" if isinstance(msg, HumanMessage) else ("Assistant" if isinstance(msg, AIMessage) else "System")
+            content = str(getattr(msg, "content", "")).strip()
+            lines.append(f"- {role}: {content}")
+        return "\n".join(lines)
+
+    def _get_sliding_history(self, state: Dict[str, Any]) -> Tuple[List[BaseMessage], str]:
+        """Compute sliding history and a compact text representation; store window in state for downstream nodes."""
+        all_messages: List[BaseMessage] = state.get("messages", [])
+        window = self._build_sliding_history(all_messages)
+        state["messages_window"] = window
+        # Do not trim or replace messages; keep full history for downstream nodes
+        return window, self._format_history_as_text(window)
     
     def __call__(self, state: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -39,15 +65,17 @@ class RCMOrchestrator:
         if not isinstance(latest_message, HumanMessage):
             return state
         
+        # Compute compact sliding history
+        window, history_text = self._get_sliding_history(state)
         user_input = latest_message.content
         
         # Use LLM to decide whether to directly reply or proceed with task breakdown
-        llm_decision = self._llm_analyze_input(user_input)
+        llm_decision = self._llm_analyze_input(user_input, history_text)
         print(f"[ORCHESTRATOR] LLM Decision: {llm_decision}")
         
         if llm_decision["action"] == "direct_reply":
             # Generate direct response
-            direct_response = self._generate_direct_response(user_input)
+            direct_response = self._generate_direct_response(user_input, history_text)
             ai_message = AIMessage(content=direct_response)
             state["messages"].append(ai_message)
             state["final_response"] = direct_response
@@ -55,7 +83,7 @@ class RCMOrchestrator:
         else:
             # Proceed with task breakdown and tool selection
             task_analysis = self._analyze_task(user_input)
-            decomposed_tasks = self._decompose_tasks(user_input, task_analysis)
+            decomposed_tasks = self._decompose_tasks(user_input, task_analysis, history_text)
             selected_tools = self._select_tools(task_analysis, decomposed_tasks)
             
             print(f"[ORCHESTRATOR] Task Analysis: {task_analysis}")
@@ -122,7 +150,7 @@ class RCMOrchestrator:
             # elif "eligibility_checker" in required_tools:
             #     state["eligibility_queue"].append(task)
     
-    def _llm_analyze_input(self, user_input: str) -> Dict[str, Any]:
+    def _llm_analyze_input(self, user_input: str, history_text: str) -> Dict[str, Any]:
         """
         Use LLM to analyze user input and decide whether to directly reply or use tools
         
@@ -135,6 +163,9 @@ class RCMOrchestrator:
         prompt = f"""
         Analyze this user input and decide whether to directly reply or use tools/task breakdown.
         
+        Conversation context (last turns):
+        {history_text}
+
         User input: "{user_input}"
         
         Rules for DIRECT_REPLY (only basic informational questions with no analysis needed):
@@ -193,7 +224,7 @@ class RCMOrchestrator:
             "reasoning": decision
         }
     
-    def _generate_direct_response(self, user_input: str) -> str:
+    def _generate_direct_response(self, user_input: str, history_text: str) -> str:
         """
         Generate a direct response for simple queries that don't need tools
         
@@ -206,6 +237,9 @@ class RCMOrchestrator:
         prompt = f"""
         You are an RCM Healthcare Assistant. Provide a helpful, direct response to this user query.
         
+        Conversation context (last turns):
+        {history_text}
+
         User query: "{user_input}"
         
         Guidelines:
@@ -251,7 +285,7 @@ class RCMOrchestrator:
             "category_scores": {"general": 1}
         }
     
-    def _decompose_tasks(self, user_input: str, task_analysis: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _decompose_tasks(self, user_input: str, task_analysis: Dict[str, Any], history_text: str) -> List[Dict[str, Any]]:
         """
         Decompose complex user requests into structured tasks with node flows
         
@@ -263,7 +297,7 @@ class RCMOrchestrator:
             List of decomposed tasks with node flows
         """
         # Use LLM to break down the request into structured tasks
-        task_breakdown = self._llm_breakdown_tasks(user_input, task_analysis["category"])
+        task_breakdown = self._llm_breakdown_tasks(user_input, task_analysis["category"], history_text)
         
         tasks = []
         for i, task in enumerate(task_breakdown):
@@ -280,7 +314,7 @@ class RCMOrchestrator:
         
         return tasks
     
-    def _llm_breakdown_tasks(self, user_input: str, category: str) -> List[Dict[str, Any]]:
+    def _llm_breakdown_tasks(self, user_input: str, category: str, history_text: str) -> List[Dict[str, Any]]:
         """
         Use LLM to break down user input into structured tasks with node flows
         
@@ -294,6 +328,9 @@ class RCMOrchestrator:
         prompt = f"""
         Break down this user request into specific data retrieval tasks for RCM healthcare analytics.
         
+        Conversation context (last turns):
+        {history_text}
+
         User input: "{user_input}"
         Category: {category}
         

@@ -4,17 +4,21 @@ from .connector_node import ConnectorNode
 from .kpi_retrieval_node import KPIRetrievalNode
 from .llm_checker_node import LLMCheckerNode
 from .metadata_retrieval_node import MetadataRetrievalNode
+from .metadata_join_node import create_metadata_join_node
 from .sql_generator_node import SQLGeneratorNode
 from .sql_checker_node import SQLCheckerNode
 
 def create_nl_to_sql_subgraph():
     """
-    Create the NL-to-SQL subgraph with conditional routing
+    Create the NL-to-SQL subgraph with graph-level parallel retrieval and join
     
-    Flow:
-    1. KPI Retrieval → 2. LLM Checker → 3. Conditional Branch:
-       - If YES: Exit subgraph
-       - If NO: Metadata Retrieval → SQL Generator → SQL Checker → Exit subgraph
+    New Flow:
+    1. connector → (kpi_retrieval || metadata_retrieval) in parallel
+    2. kpi_retrieval → llm_checker
+    3. llm_checker →
+       - exit → END (use KPI SQL directly)
+       - continue → sql_generator (JOIN: requires metadata_retrieval to have completed)
+    4. sql_generator → sql_checker → END
     """
     
     # Initialize nodes
@@ -22,6 +26,7 @@ def create_nl_to_sql_subgraph():
     kpi_retrieval = KPIRetrievalNode()
     llm_checker = LLMCheckerNode()
     metadata_retrieval = MetadataRetrievalNode()
+    metadata_join = create_metadata_join_node(metadata_retrieval)
     sql_generator = SQLGeneratorNode()
     sql_checker = SQLCheckerNode()
     
@@ -33,26 +38,32 @@ def create_nl_to_sql_subgraph():
     workflow.add_node("kpi_retrieval", kpi_retrieval)
     workflow.add_node("llm_checker", llm_checker)
     workflow.add_node("metadata_retrieval", metadata_retrieval)
+    workflow.add_node("metadata_join", metadata_join)
     workflow.add_node("sql_generator", sql_generator)
     workflow.add_node("sql_checker", sql_checker)
     
-    # Add edges
+    # Add edges (graph-level parallel: KPI + Metadata start together)
     workflow.add_edge(START, "connector")
     workflow.add_edge("connector", "kpi_retrieval")
+    workflow.add_edge("connector", "metadata_retrieval")
+    
+    # KPI path to checker
     workflow.add_edge("kpi_retrieval", "llm_checker")
     
     # Conditional routing based on LLM checker result
+    # - If exit: end subgraph using KPI SQL
+    # - If continue: proceed to metadata join, then SQL generation
     workflow.add_conditional_edges(
         "llm_checker",
         should_continue_to_sql,
         {
-            "continue": "metadata_retrieval",
+            "continue": "metadata_join",
             "exit": END
         }
     )
     
-    # SQL generation path
-    workflow.add_edge("metadata_retrieval", "sql_generator")
+    # Metadata join writes results to state, then proceeds to SQL generation
+    workflow.add_edge("metadata_join", "sql_generator")
     workflow.add_edge("sql_generator", "sql_checker")
     workflow.add_edge("sql_checker", END)
     

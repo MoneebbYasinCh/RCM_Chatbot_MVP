@@ -17,7 +17,6 @@ def create_rcm_graph():
     """
     
     # Initialize components
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.7)
     orchestrator = create_orchestrator()
     nl_to_sql_subgraph = create_nl_to_sql_subgraph()
     dual_query_executor = create_dual_query_executor()

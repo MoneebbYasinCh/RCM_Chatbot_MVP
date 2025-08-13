@@ -71,8 +71,7 @@ class KPIRetrievalNode:
         
         if not task:
             print("No task provided for KPI retrieval")
-            state["kpi_rag_results"] = []
-            return state
+            return {"kpi_rag_results": []}
         
         print(f"Retrieving KPIs for task: {task}")
         
@@ -87,6 +86,5 @@ class KPIRetrievalNode:
         else:
             print("No KPIs found for the given task")
         
-        state["kpi_rag_results"] = kpi_results
-        return state 
+        return {"kpi_rag_results": kpi_results}
         

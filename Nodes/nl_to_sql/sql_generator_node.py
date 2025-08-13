@@ -74,10 +74,16 @@ class SQLGeneratorNode:
         prompt = f"""
         You are an expert SQL generator for Amazon Redshift.
         
+        CRITICAL PRIORITY: If a KPI SQL is provided that directly matches the user's request, USE THAT KPI SQL as your primary reference and adapt it to the current task. Only generate new SQL if the KPI SQL cannot be adapted.
+        
         CRITICAL: You are generating SQL for Amazon Redshift, NOT Snowflake. 
         - Use Redshift-compatible syntax only.
-        - For extracting year from a string column like MONTH ('YYYY-MM'), use:
-          EXTRACT(YEAR FROM CAST(MONTH || '-01' AS DATE))
+        - Prefer real DATE/TIMESTAMP columns (e.g., POSTDATE, FROMDATE, CLOSEDPOSTDATE, LASTACTIONDATE) for time filtering and extraction.
+        - CRITICAL MONTH COLUMN HANDLING: The MONTH column is VARCHAR with format 'MM/YYYY' (e.g., '12/2024', '05/2025')
+          - To filter by year 2025: WHERE SPLIT_PART(MONTH, '/', 2) = '2025'
+          - To extract year: CAST(SPLIT_PART(MONTH, '/', 2) AS INT)
+          - NEVER use EXTRACT(YEAR FROM MONTH) - this will cause an error!
+          - NEVER use TO_DATE or CAST(MONTH AS DATE) - this will cause an error!
         - For handling NULLs, use NVL or COALESCE as supported by Redshift.
         - Do NOT use TO_NUMBER, TO_CHAR, or TO_DATE as in Snowflake.
         
@@ -85,48 +91,53 @@ class SQLGeneratorNode:
         from edwelt_trn.activityfact
         as the FROM clause. Do NOT use any other table name or a placeholder.
         
-        1. Carefully read and analyze the user's question:
-        "{task}"
+        KPI ANALYSIS:
+        {kpi_context}
         
-        2. From the following available columns (with names and descriptions):
-        {metadata_content}
-        
-        3. Select ONLY the columns that are strictly necessary to answer the user's question. Do NOT use extra or irrelevant columns. If multiple columns could be used, prefer the one whose description best matches the user's intent.
-        
-        4. If you are unsure which column to use, use the ones from {metadata_content} that seem most relevant to the user's question.
-        
-        5. Generate a single, complete, executable SQL query that directly answers the user's question. Use only the selected columns.
-        
-        6. Do not use columns not listed above. Do not guess or invent column names.
-        
-        7. If the user mentions a specific column or value, you MUST use the matching column from the list above, and ONLY that column for that purpose.
-        
-        8. If the user asks for a count, always use COUNT(DISTINCT ...) on the appropriate ID column.
-        
-        9. Use proper WHERE clauses, GROUP BY, and ORDER BY as needed. Use Redshift SQL syntax.
-        
-        10. Return only the SQL query (and the reasoning comment if applicable), nothing else.
-
-        11. In case of filtering things like 'Chosen' mentioned in prompt but in metadata there is a column value called 'CHOSEN' in the unique values, use the value 'CHOSEN' instead of what the user mentioned.
-        
-        12. If the user says soemthing like 'in 2025' try to use the column that represents the relevant purpose of the user's question. For example, if the user asks for 'how many claims were closed in 2025', use the column that represents the date that has the staus 'CLOSED' and represents the things happening in that year, so the correct choice in this case is 'lastactiondate'.
-
-        13. When performing arithmetic operations on columns that may contain NULLs:
-            - SUM: Use SUM(NVL(column, 0)) to treat NULLs as zero
-            - MINUS/SUBTRACTION: Use NVL(column1, 0) - NVL(column2, 0) to avoid NULL results
-            - DIVISION: Use CASE WHEN NVL(denominator, 0) = 0 THEN 0 ELSE NVL(numerator, 0) / NVL(denominator, 0) END to avoid division by zero
-            - MULTIPLICATION: Use NVL(column1, 0) * NVL(column2, 0) to treat NULLs as zero
-            - AVERAGE: Use AVG(NVL(column, 0)) or handle NULLs explicitly with AVG(CASE WHEN column IS NOT NULL THEN column ELSE 0 END)
-            - COUNT: Use COUNT(*) for total rows or COUNT(column) for non-NULL values only
-        
-        
-        USER PROMPT: {task}
+        USER REQUEST: "{task}"
         
         AVAILABLE COLUMNS:
         {metadata_content}
         
-        KPI CONTEXT (for reference):
-        {kpi_context}
+        ANALYSIS STEPS:
+        1. **Check KPI Match**: Does the KPI SQL directly answer what the user is asking for?
+        2. **Check Aggregation Need**: Does the user want a TOTAL SUM of all data (not grouped results)?
+        3. **If YES to both**: Adapt the KPI SQL by removing GROUP BY and returning a single total
+        4. **If KPI matches but no aggregation needed**: Use KPI SQL as-is
+        5. **If NO KPI match**: Generate new SQL using the metadata columns
+        
+        EXAMPLES OF KPI ADAPTATION:
+        - User: "net payment by DOS" + KPI: "Payments By DOS" → Use KPI SQL structure with type IN ('PAYMENT', 'ADJUSTMENT')
+        - User: "charges by DOS" + KPI: "Charges by DOS" → Use KPI SQL structure with type = 'CHARGE'
+        
+        EXAMPLES OF AGGREGATION REQUESTS:
+        - User: "sum of all rows" → Remove GROUP BY from KPI SQL, return single total
+        - User: "total sum" → Remove GROUP BY from KPI SQL, return single total  
+        - User: "sum of all [column]"
+        - User: "total [metric]"
+        - User: "overall total"
+        - User: "grand total"
+        - User: "sum everything"
+        
+        When aggregation is requested, modify the KPI SQL by:
+        1. Removing the GROUP BY clause
+        2. Keeping the same filtering logic (WHERE clause)
+        3. Returning a single row with the total sum
+        
+        CRITICAL COLUMN SELECTION RULES:
+        - For payment queries: Use the same filtering logic as the KPI (e.g., type IN ('PAYMENT', 'ADJUSTMENT'))
+        - For date grouping: Use FROMDATE for service dates, POSTDATE for transaction dates
+        - For amounts: Use PAYMENT column for payments, CURRENTCHARGE + LATECHARGE for charges
+        
+        AGGREGATION DETECTION:
+        Look for these keywords in the user request that indicate they want a TOTAL SUM:
+        - "sum of all rows"
+        - "total sum" 
+        - "sum of all [column]"
+        - "total [metric]"
+        - "overall total"
+        - "grand total"
+        - "sum everything"
         
         [The rest of the original prompt can follow here, as needed]
         """
