@@ -72,6 +72,81 @@ class MetadataRetrievalNode:
             print(f"Error retrieving metadata: {e}")
             return []
     
+    def _extract_user_specified_columns(self, task: str) -> List[str]:
+        """Extract column names that the user explicitly mentions in the task"""
+        task_lower = task.lower()
+        specified_columns = []
+        
+        # Check for explicit column mentions
+        if 'lastactiondate' in task_lower or 'last action date' in task_lower:
+            specified_columns.append('LASTACTIONDATE')
+        if 'closedpostdate' in task_lower or 'closed post date' in task_lower:
+            specified_columns.append('CLOSEDPOSTDATE')
+        if 'postdate' in task_lower or 'post date' in task_lower:
+            specified_columns.append('POSTDATE')
+        if 'fromdate' in task_lower or 'from date' in task_lower:
+            specified_columns.append('FROMDATE')
+        if 'procedurecode' in task_lower or 'procedure code' in task_lower:
+            specified_columns.append('PROCEDURECODE')
+        if 'claimid' in task_lower or 'claim id' in task_lower:
+            specified_columns.append('CLAIMID')
+        
+        return specified_columns
+
+    def _ensure_user_specified_columns(self, task: str, all_columns: List[Dict]) -> List[Dict]:
+        """Ensure that user-specified columns are included in the results"""
+        specified_columns = self._extract_user_specified_columns(task)
+        if not specified_columns:
+            return all_columns
+        
+        # Get existing column names
+        existing_names = {col.get('column_name', '').upper() for col in all_columns}
+        
+        # Load full metadata to get missing columns
+        full_metadata = self._load_full_metadata_from_csv()
+        
+        # Add missing user-specified columns
+        for col_name in specified_columns:
+            if col_name not in existing_names:
+                # Find the column in full metadata
+                for col in full_metadata:
+                    if col.get('column_name', '').upper() == col_name:
+                        # Add with a high score to indicate it's user-specified
+                        col_copy = col.copy()
+                        col_copy['score'] = 0.9  # High score for user-specified
+                        col_copy['id'] = f'user_specified_{col_name.lower()}'
+                        all_columns.append(col_copy)
+                        print(f"Added user-specified column: {col_name}")
+                        break
+        
+        return all_columns
+
+    def _load_full_metadata_from_csv(self) -> List[Dict[str, Any]]:
+        """Load full metadata from Data/MetaData_ACTIVITYFACT.csv"""
+        try:
+            repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+            csv_path = os.path.join(repo_root, "Data", "MetaData_ACTIVITYFACT.csv")
+            if not os.path.exists(csv_path):
+                return []
+            
+            import csv
+            results = []
+            with open(csv_path, newline='', encoding='utf-8') as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    results.append({
+                        "column_name": (row.get("COLUMNNAME", "") or "").strip(),
+                        "description": (row.get("DESCRIPTION", "") or "").strip(),
+                        "data_type": (row.get("DATATYPE", "") or "").strip(),
+                        "table_name": (row.get("TABLE NAME", "") or "").strip(),
+                        "primary_key": (row.get("PRIMARYKEY", "") or "").strip(),
+                        "foreign_key": (row.get("FOREIGNKEY", "") or "").strip(),
+                    })
+            return [col for col in results if col.get("column_name")]
+        except Exception as e:
+            print(f"Error loading full metadata: {e}")
+            return []
+
     def _create_search_descriptions(self, task: str, current_columns: List[str]) -> List[str]:
         """LLM creates atomic, non-overlapping column descriptions"""
         
@@ -88,6 +163,12 @@ class MetadataRetrievalNode:
         - No overlapping or redundant descriptions
         - Be specific about the column type needed
         - Focus on the exact data element required
+        - CRITICAL: When user mentions status terms like "billed", "closed", "open", "pending", 
+          ALWAYS include a description for status/transaction status columns
+        - **CRITICAL: Read Metadata Descriptions**: The metadata descriptions contain business rules and usage guidelines
+        - Column descriptions explain WHEN and HOW to use each column
+        - They specify relationships between columns (e.g., "use LASTACTIONDATE when TRANSACTIONSTATUS is involved")
+        - ALWAYS consider the metadata descriptions when creating search descriptions
         
         EXAMPLES:
         
@@ -95,6 +176,12 @@ class MetadataRetrievalNode:
         ✅ GOOD (atomic, specific):
         - "column for claim status (open/closed)"
         - "column for claim closure date"
+        - "column for claim ID (for counting)"
+        
+        For "claims billed in 2025":
+        ✅ GOOD (atomic, specific):
+        - "column for transaction status (billed/closed/pending)"
+        - "column for claim billing date"
         - "column for claim ID (for counting)"
         
         ❌ BAD (overlapping, vague):
@@ -120,6 +207,12 @@ class MetadataRetrievalNode:
         - "column for claim status"
         - "column for claim ID"
         
+        For "claims billed in 2025":
+        ✅ GOOD:
+        - "column for transaction status (billed/closed/pending)"
+        - "column for claim billing date"
+        - "column for claim ID (for counting)"
+        
         Return only the descriptions, one per line:
         """
         
@@ -140,6 +233,13 @@ class MetadataRetrievalNode:
         
         Check if we have ALL the specific columns needed to answer this exact question.
         
+        CRITICAL: READ METADATA DESCRIPTIONS.
+        The metadata descriptions contain important business rules and usage guidelines:
+        - Column descriptions explain WHEN and HOW to use each column
+        - They specify relationships between columns (e.g., "use LASTACTIONDATE when TRANSACTIONSTATUS is involved")
+        - They indicate the business purpose and context for each column
+        - ALWAYS check the metadata descriptions when determining if we have the right columns
+        
         REQUIRED COLUMNS CHECKLIST:
         1. **MEASUREMENT COLUMN**: Do we have a column to count/measure what they're asking for?
            - For counting claims: need claim ID column
@@ -148,6 +248,7 @@ class MetadataRetrievalNode:
         
         2. **FILTER COLUMNS**: Do we have columns to filter by their criteria?
            - For "closed claims": need status column that indicates open/closed
+           - For "billed claims": need transaction status column (TRANSACTIONSTATUS)
            - For "2025": need date column (creation, closure, service date)
            - For "procedure 99442": need procedure code column
            - For "department X": need department column
@@ -157,6 +258,7 @@ class MetadataRetrievalNode:
         
         EXAMPLES:
         - "How many closed claims in 2025?" needs: claim ID (count) + status (filter closed) + date (filter 2025)
+        - "claims billed in 2025" needs: claim ID (count) + transaction status (filter billed) + date (filter 2025)
         - "Payments for procedure 99442" needs: payment amount (sum) + procedure code (filter) + claim ID (group)
         - "Patients with pending claims" needs: patient ID (count) + status (filter pending) + claim ID (link)
         
@@ -220,6 +322,10 @@ class MetadataRetrievalNode:
             # Step 3: Add new columns to collection
             all_columns.extend(new_columns)
             all_columns = self._deduplicate_columns(all_columns)
+            
+            # Step 3.5: Ensure user-specified columns are included
+            all_columns = self._ensure_user_specified_columns(task, all_columns)
+            
             all_col_names = [col.get('column_name', '') for col in all_columns]
             print(f"Total columns so far: {len(all_columns)} | Names: {all_col_names}")
             

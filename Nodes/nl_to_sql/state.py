@@ -8,6 +8,7 @@ class NLToSQLState(TypedDict):
     task: str  # The original task/query
     kpi_rag_results: List[Dict[str, Any]]  # Results from KPI RAG retrieval
     metadata_rag_results: List[Dict[str, Any]]  # Results from metadata RAG retrieval
+    metadata_analysis: Dict[str, Any]  # Results from metadata analysis (filtered metadata, intent analysis)
     llm_check_result: Dict[str, Any]  # Result from LLM checker (can_kpi_answer: bool)
     sql_query: str  # Generated SQL query
     sql_check_result: Dict[str, Any]  # Result from SQL checker/corrector

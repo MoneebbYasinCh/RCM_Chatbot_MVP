@@ -7,7 +7,7 @@ from Nodes.orchestrator import create_orchestrator
 from Nodes.nl_to_sql import create_nl_to_sql_subgraph
 from Nodes.redshift_node import create_redshift_node
 from Nodes.insight_gen import create_insight_gen_node
-from Nodes.dual_query_executor import create_dual_query_executor
+
 import operator
 from State.rcm_state import RCMState
 
@@ -19,7 +19,6 @@ def create_rcm_graph():
     # Initialize components
     orchestrator = create_orchestrator()
     nl_to_sql_subgraph = create_nl_to_sql_subgraph()
-    dual_query_executor = create_dual_query_executor()
     redshift_node = create_redshift_node()
     insight_gen_node = create_insight_gen_node()
     
@@ -29,7 +28,6 @@ def create_rcm_graph():
     # Add nodes
     workflow.add_node("orchestrator", orchestrator)
     workflow.add_node("nl_to_sql", nl_to_sql_subgraph)
-    workflow.add_node("dual_query", dual_query_executor)
     workflow.add_node("redshift", redshift_node)
     workflow.add_node("insight_gen", insight_gen_node)
     
@@ -43,8 +41,7 @@ def create_rcm_graph():
             "complete": END
         }
     )
-    workflow.add_edge("nl_to_sql", "dual_query")
-    workflow.add_edge("dual_query", "redshift")
+    workflow.add_edge("nl_to_sql", "redshift")
     workflow.add_edge("redshift", "insight_gen")
     workflow.add_edge("insight_gen", END)
     

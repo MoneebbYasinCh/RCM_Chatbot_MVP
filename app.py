@@ -185,16 +185,11 @@ def main():
                             aggregated_data = result.get("aggregated_data", [])
                             snowflake_results = result.get("snowflake_results", {})
                             redshift_results = result.get("redshift_results", {})
-                            dual_query_analysis = result.get("dual_query_analysis", "")
                             message_content = final_response
                             
                             # Check if this is actually a multi-task scenario
                             main_task_queue = result.get("main_task_queue", [])
                             total_tasks = len(main_task_queue)
-                            
-                            # Handle dual query analysis
-                            if dual_query_analysis:
-                                message_content += f"\n\n{dual_query_analysis}"
                             
                             # Handle multi-task data display (only if more than 1 task)
                             if total_tasks > 1 and aggregated_data and len(aggregated_data) > 0:

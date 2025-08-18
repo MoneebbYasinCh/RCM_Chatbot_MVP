@@ -172,11 +172,18 @@ class SQLCheckerNode:
                 if ranked:
                     replacement = ranked[0]['column_name'].upper()
             if not replacement:
+                # More precise matching - prefer exact matches first
                 for c in all_cols:
                     cname = (c.get('column_name') or '').upper()
-                    if ident in cname or cname in ident:
+                    if ident == cname:  # Exact match
                         replacement = cname
                         break
+                    elif ident in cname and cname != ident:  # Substring match, but not exact
+                        # Only use substring match if it's a reasonable replacement
+                        # Avoid replacing LASTACTIONDATE with LASTACTION
+                        if not (ident == 'LASTACTIONDATE' and cname == 'LASTACTION'):
+                            replacement = cname
+                            break
             if replacement and replacement != ident:
                 corrected_sql = re.sub(rf"\b{re.escape(ident)}\b", replacement, corrected_sql, flags=re.IGNORECASE)
                 issues.append(f"Replaced unknown column {ident} with {replacement} based on metadata")
@@ -377,6 +384,7 @@ class SQLCheckerNode:
         5. **Hallucination Check**: Remove any columns/tables that don't exist
         6. **Redshift Compatibility**: Use proper Redshift functions and syntax (no TO_CHAR/TO_DATE like Snowflake)
         7. **Performance**: Ensure efficient query structure
+        8. **Follow Metadata Descriptions**: Read metadata descriptions for business rules
 
         CRITICAL CONSTRAINTS:
         - Do NOT introduce any column names that are not in ACTUAL COLUMN NAMES IN DATABASE.
@@ -415,21 +423,16 @@ class SQLCheckerNode:
         - Use ONLY the actual column names listed above - do not guess or assume column names
         
         DATE COLUMN SELECTION:
-        When filtering by date/time periods, choose the most appropriate date column:
+        - POSTDATE: Main transaction post date (preferred for most queries)
+        - LASTACTIONDATE: Use when TRANSACTIONSTATUS is involved (per metadata description)
+        - CLOSEDPOSTDATE: Only for closed date queries
+        - CHARGEPOSTDATE: Only for charge post date queries
         
-        For "closed" claims or status-based queries:
-        - Use CLOSEDPOSTDATE (TIMESTAMP_NTZ(9)) - date when claim was closed and posted
-        - Use POSTDATE (TIMESTAMP) - date when transaction was posted
-        
-        For general time-based filtering:
-        - Use POSTDATE (TIMESTAMP) - most recent activity
-        - Use FROMDATE (TIMESTAMP) - when service was provided
-        
-        For record tracking:
-        - Use CREATED (TIMESTAMP) - when record was created
-        - Use FIRSTBILLEDDATE (TIMESTAMP) - when first billed
+        IMPORTANT: When user specifically mentions "lastactiondate" or "last action date", use LASTACTIONDATE column, not CLOSEDPOSTDATE
         
         CRITICAL: NEVER use LASTACTION for date filtering - it's VARCHAR(20) containing action types like "CLOSE", "BILL", "ERA", NOT dates!
+        - LASTACTIONDATE is a DATE column for the date of the last action
+        - LASTACTION is a VARCHAR column for the type of last action
         
         DATE HANDLING:
         - For year queries (e.g., "2025"), use proper date range comparisons
@@ -456,6 +459,7 @@ class SQLCheckerNode:
         5. Ensure proper JOIN syntax if any
         6. Check for logical errors in WHERE clauses
         7. Verify GROUP BY matches SELECT non-aggregated columns
+        8. RESPECT USER PREFERENCES: If the user explicitly mentions a specific column name (like "lastactiondate"), use that column unless it doesn't exist in the database
 
         If the query is valid, return it unchanged.
         If corrections are needed, provide the corrected SQL.

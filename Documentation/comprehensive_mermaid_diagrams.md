@@ -9,7 +9,7 @@ graph TD
     C -->|Yes| D[Generate Response]
     C -->|No| E[Task Breakdown]
     E --> F[NL-to-SQL Subgraph]
-    F --> G[Snowflake Query]
+    F --> G[Redshift Query]
     G --> H[Generate Insights]
     D --> I[Final Response]
     H --> I
@@ -76,7 +76,7 @@ graph LR
     E --> C
     C --> F[LLM Processing]
     F --> G[SQL Generation]
-    G --> H[Snowflake Execution]
+    G --> H[Redshift Execution]
     H --> I[Final Response]
     
     style A fill:#e1d5e7

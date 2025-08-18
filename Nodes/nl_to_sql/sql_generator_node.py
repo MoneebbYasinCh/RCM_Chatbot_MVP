@@ -6,7 +6,7 @@ class SQLGeneratorNode:
     """Node for generating SQL queries using retrieved metadata and KPI context"""
     
     def __init__(self):
-        self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.2)
+        self.llm = ChatOpenAI(model="gpt-4.1-mini", temperature=0)
     
     def _format_metadata_for_sql(self, metadata_results: List[Dict]) -> str:
         """Format metadata results for SQL generation"""
@@ -59,10 +59,15 @@ class SQLGeneratorNode:
         return context
     
     def __call__(self, state: NLToSQLState) -> NLToSQLState:
-        """Generate SQL query using task, KPI, and metadata"""
+        """Generate SQL query using task, KPI, and analyzed metadata"""
         task = state.get("task", "")
         kpi_results = state.get("kpi_rag_results", [])
+        metadata_analysis = state.get("metadata_analysis", {})
+        
+        # Use metadata directly from retrieval (no analysis filtering)
         metadata_results = state.get("metadata_rag_results", [])
+        
+        print(f"[SQL_GENERATOR] Metadata results count: {len(metadata_results)}")
         
         # Format metadata for SQL generation
         metadata_content = self._format_metadata_for_sql(metadata_results)
@@ -74,9 +79,12 @@ class SQLGeneratorNode:
         prompt = f"""
         You are an expert SQL generator for Amazon Redshift.
         
-        CRITICAL PRIORITY: If a KPI SQL is provided that directly matches the user's request, USE THAT KPI SQL as your primary reference and adapt it to the current task. Only generate new SQL if the KPI SQL cannot be adapted.
+        CRITICAL PRIORITY: ALWAYS FOLLOW THE USER'S EXPLICIT INSTRUCTIONS FIRST.
+        If the user specifies specific columns or conditions, USE THOSE EXACTLY as specified.
         
-        CRITICAL: You are generating SQL for Amazon Redshift, NOT Snowflake. 
+        CRITICAL: FOLLOW METADATA DESCRIPTIONS - they contain business rules and column relationships.
+        
+        CRITICAL: You are generating SQL for Amazon Redshift. 
         - Use Redshift-compatible syntax only.
         - Prefer real DATE/TIMESTAMP columns (e.g., POSTDATE, FROMDATE, CLOSEDPOSTDATE, LASTACTIONDATE) for time filtering and extraction.
         - CRITICAL MONTH COLUMN HANDLING: The MONTH column is VARCHAR with format 'MM/YYYY' (e.g., '12/2024', '05/2025')
@@ -91,55 +99,79 @@ class SQLGeneratorNode:
         from edwelt_trn.activityfact
         as the FROM clause. Do NOT use any other table name or a placeholder.
         
-        KPI ANALYSIS:
-        {kpi_context}
-        
         USER REQUEST: "{task}"
         
-        AVAILABLE COLUMNS:
+        RELEVANT COLUMNS (Pre-filtered for this specific query):
         {metadata_content}
         
+        KPI ANALYSIS (Use only if no explicit user instructions):
+        {kpi_context}
+        
+        CRITICAL INSTRUCTION FOLLOWING RULES:
+        1. **EXPLICIT COLUMN USAGE (HIGHEST PRIORITY)**: If user says "use [column_name]", ALWAYS use that exact column
+           - Example: "use lastaction" → WHERE lastaction = 'CREATE' (or appropriate value)
+           - Example: "use year(postdate)" → WHERE EXTRACT(YEAR FROM postdate) = 2025
+           - Example: "use postdate" → WHERE postdate >= '2025-01-01' AND postdate < '2026-01-01'
+           - Example: "use status1" → WHERE status1 = 'CREATED'
+           - CRITICAL: When user explicitly mentions a column, NEVER substitute it with another column!
+           - CRITICAL: If user says "use postdate", use POSTDATE column, NOT CLOSEDPOSTDATE or CHARGEPOSTDATE!
+        
+        2. **NATURAL LANGUAGE COLUMN REFERENCES**: Map user's natural language to actual column names (ONLY when no explicit column is mentioned)
+           - Example: "department name" → DEPARTMENTNAME
+           - Example: "claim id" → CLAIMID
+           - Example: "posted in 2025" → POSTDATE
+           - Example: "last action" → LASTACTION
+           - Example: "creation date" → CREATED or POSTDATE
+        
+        3. **EXPLICIT CONDITIONS**: If user specifies conditions, implement them exactly
+           - Example: "only created" → WHERE status = 'CREATED' or lastaction = 'CREATED'
+           - Example: "yet to be worked on" → WHERE status IN ('CREATED', 'PENDING') or similar
+           - Example: "claims billed" → WHERE TRANSACTIONSTATUS = 'BILLED'
+           - Example: "closed claims" → WHERE TRANSACTIONSTATUS = 'CLOSED'
+           - Example: "open claims" → WHERE TRANSACTIONSTATUS = 'OPEN'
+           - Example: "pending claims" → WHERE TRANSACTIONSTATUS = 'PENDING'
+           - CRITICAL: When user mentions status terms like "billed", "closed", "open", "pending", 
+             ALWAYS add the appropriate TRANSACTIONSTATUS filter
+        
+        4. **BUSINESS LOGIC**: Read metadata descriptions for business rules and column relationships
+           - Use appropriate status values based on metadata descriptions
+           - LASTACTION values: 'CREATE', 'NOTE', etc. (VARCHAR column for status)
+           - LASTACTIONDATE: DATE column for actual dates
+           - When TRANSACTIONSTATUS is used, ALWAYS use LASTACTIONDATE for date filtering
+        
+        5. **DATE COLUMN SELECTION**: 
+           - POSTDATE: Main transaction post date (preferred for most queries)
+           - LASTACTIONDATE: Use when TRANSACTIONSTATUS is involved (per metadata description)
+           - CLOSEDPOSTDATE: Only for closed date queries
+           - CHARGEPOSTDATE: Only for charge post date queries
+        
+        6. **STATUS FILTERING**: 
+           - "billed" → WHERE TRANSACTIONSTATUS = 'BILLED'
+           - "closed" → WHERE TRANSACTIONSTATUS = 'CLOSED'  
+           - "open" → WHERE TRANSACTIONSTATUS = 'OPEN'
+           - "pending" → WHERE TRANSACTIONSTATUS = 'PENDING'
+        
+        6. **KPI ADAPTATION**: Only use KPI SQL if it doesn't conflict with explicit user instructions
+        
+        EXAMPLES:
+        - "claims billed in 2025" → WHERE TRANSACTIONSTATUS = 'BILLED' AND LASTACTIONDATE >= '2025-01-01' AND LASTACTIONDATE < '2026-01-01'
+        - "closed claims in 2025" → WHERE TRANSACTIONSTATUS = 'CLOSED' AND LASTACTIONDATE >= '2025-01-01' AND LASTACTIONDATE < '2026-01-01'
+        - "use postdate" → WHERE postdate >= '2025-01-01' AND postdate < '2026-01-01'
+        
+        DON'T DO:
+        - Use LASTACTION for date filtering (it's VARCHAR, not DATE) ❌
+        - Use FIRSTBILLEDDATE when TRANSACTIONSTATUS is involved (use LASTACTIONDATE) ❌
+        - Ignore user's explicit column preferences ❌
+        
         ANALYSIS STEPS:
-        1. **Check KPI Match**: Does the KPI SQL directly answer what the user is asking for?
-        2. **Check Aggregation Need**: Does the user want a TOTAL SUM of all data (not grouped results)?
-        3. **If YES to both**: Adapt the KPI SQL by removing GROUP BY and returning a single total
-        4. **If KPI matches but no aggregation needed**: Use KPI SQL as-is
-        5. **If NO KPI match**: Generate new SQL using the metadata columns
+        1. Check for explicit user instructions
+        2. Implement those instructions exactly
+        3. Read metadata descriptions for business rules
+        4. Use business logic to choose appropriate columns
+        5. Consider KPI adaptation if no conflicts
         
-        EXAMPLES OF KPI ADAPTATION:
-        - User: "net payment by DOS" + KPI: "Payments By DOS" → Use KPI SQL structure with type IN ('PAYMENT', 'ADJUSTMENT')
-        - User: "charges by DOS" + KPI: "Charges by DOS" → Use KPI SQL structure with type = 'CHARGE'
-        
-        EXAMPLES OF AGGREGATION REQUESTS:
-        - User: "sum of all rows" → Remove GROUP BY from KPI SQL, return single total
-        - User: "total sum" → Remove GROUP BY from KPI SQL, return single total  
-        - User: "sum of all [column]"
-        - User: "total [metric]"
-        - User: "overall total"
-        - User: "grand total"
-        - User: "sum everything"
-        
-        When aggregation is requested, modify the KPI SQL by:
-        1. Removing the GROUP BY clause
-        2. Keeping the same filtering logic (WHERE clause)
-        3. Returning a single row with the total sum
-        
-        CRITICAL COLUMN SELECTION RULES:
-        - For payment queries: Use the same filtering logic as the KPI (e.g., type IN ('PAYMENT', 'ADJUSTMENT'))
-        - For date grouping: Use FROMDATE for service dates, POSTDATE for transaction dates
-        - For amounts: Use PAYMENT column for payments, CURRENTCHARGE + LATECHARGE for charges
-        
-        AGGREGATION DETECTION:
-        Look for these keywords in the user request that indicate they want a TOTAL SUM:
-        - "sum of all rows"
-        - "total sum" 
-        - "sum of all [column]"
-        - "total [metric]"
-        - "overall total"
-        - "grand total"
-        - "sum everything"
-        
-        [The rest of the original prompt can follow here, as needed]
+        CRITICAL: DO NOT make assumptions or add conditions that the user didn't specify.
+        If you're unsure about a business logic interpretation, use the most straightforward approach.
         """
         
         response = self.llm.invoke(prompt)
@@ -157,6 +189,9 @@ class SQLGeneratorNode:
         print(f"[SQL_GENERATOR] Available columns: {len(metadata_results)}")
         print(f"[SQL_GENERATOR] KPI results: {len(kpi_results)}")
         print(f"[SQL_GENERATOR] SQL: {sql_query}")
+        
+        # Debug: Show what columns are available
+        print(f"[SQL_GENERATOR] Column names: {[col.get('column_name', '') for col in metadata_results]}")
     
         
         state["sql_query"] = sql_query

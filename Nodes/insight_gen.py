@@ -242,6 +242,13 @@ class InsightGenerationNode:
         
         SQL QUERY EXECUTED: {sql_query}
         
+        FILTERING ANALYSIS:
+        Analyze the WHERE clause in the SQL query to understand what filters were applied:
+        - Look for date filters (e.g., EXTRACT(YEAR FROM column) = 2025, column >= '2025-01-01')
+        - Look for status filters (e.g., column = 'BILLED', column = 'CLOSED')
+        - Look for other conditions (e.g., column IS NOT NULL, column IN (...))
+        - Use the metadata descriptions to explain what each filter means in business terms
+        
         ACTUAL DATA (first 5 rows):
         {data.head().to_string()}
         
@@ -258,6 +265,10 @@ class InsightGenerationNode:
         4. **Avoid redundant information** - Don't repeat what the data obviously shows (e.g., "there are X claims")
         5. **Provide context when helpful** - Explain what the numbers mean in business terms
         6. **Only add insights if they add value** - If the data is straightforward, just answer the question clearly
+        7. **Explain filtering logic using column descriptions** - When explaining how data was filtered, use column descriptions rather than column names
+           - Instead of "filtered by FIRSTBILLEDDATE", say "filtered by the date when claims were first billed"
+           - Instead of "filtered by TRANSACTIONSTATUS", say "filtered by the transaction status to identify billed claims"
+           - Use the metadata descriptions to explain the business logic behind the filtering
         
         CRITICAL: Look at the ACTUAL DATA values in the table above, not just the summary statistics.
         
@@ -296,6 +307,9 @@ class InsightGenerationNode:
         - If business context would be helpful, add it
         - Keep it concise and relevant to what they actually asked
         - Use plain text only - no special formatting characters
+        - **EXPLAIN FILTERING LOGIC**: When relevant, briefly explain how the data was filtered using column descriptions
+          - Example: "This analysis focused on claims that were billed (using transaction status) during 2025 (using the date when claims were first billed)"
+          - Example: "The data was filtered to show only closed claims (using claim status) from the specified time period"
         
         Generate your response:
         """

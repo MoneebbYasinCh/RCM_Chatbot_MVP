@@ -105,8 +105,6 @@ class RCMOrchestrator:
             state.pop("task_results", None)
             state.pop("snowflake_results", None)
             state.pop("final_response", None)
-            state.pop("dual_query_results", None)
-            state.pop("dual_query_analysis", None)
             
             # Initialize queue-based task management
             state["orchestration"] = orchestration_plan

@@ -5,6 +5,7 @@ from .kpi_retrieval_node import KPIRetrievalNode
 from .llm_checker_node import LLMCheckerNode
 from .metadata_retrieval_node import MetadataRetrievalNode
 from .metadata_join_node import create_metadata_join_node
+
 from .sql_generator_node import SQLGeneratorNode
 from .sql_checker_node import SQLCheckerNode
 
@@ -62,7 +63,7 @@ def create_nl_to_sql_subgraph():
         }
     )
     
-    # Metadata join writes results to state, then proceeds to SQL generation
+    # Metadata join writes results to state, then SQL generation
     workflow.add_edge("metadata_join", "sql_generator")
     workflow.add_edge("sql_generator", "sql_checker")
     workflow.add_edge("sql_checker", END)
@@ -83,6 +84,7 @@ def create_nl_to_sql_subgraph():
             "task": nl_to_sql_state.get("task", ""),
             "kpi_rag_results": nl_to_sql_state.get("kpi_rag_results", []),
             "metadata_rag_results": nl_to_sql_state.get("metadata_rag_results", []),
+            "metadata_analysis": nl_to_sql_state.get("metadata_analysis", {}),
             "llm_check_result": nl_to_sql_state.get("llm_check_result", {}),
             "sql_query": nl_to_sql_state.get("sql_query", ""),
             "sql_check_result": nl_to_sql_state.get("sql_check_result", {}),
@@ -108,6 +110,7 @@ def create_nl_to_sql_subgraph():
             "task": result.get("task", nl_to_sql_state.get("task", "")),  # Preserve task
             "kpi_rag_results": result.get("kpi_rag_results", []),
             "metadata_rag_results": result.get("metadata_rag_results", []),
+            "metadata_analysis": result.get("metadata_analysis", {}),
             "llm_check_result": result.get("llm_check_result", {}),
             "sql_query": result.get("sql_query", ""),
             "sql_check_result": result.get("sql_check_result", {}),
@@ -130,7 +133,7 @@ def create_nl_to_sql_subgraph():
         # Merge all other keys from subgraph result into main state
         # This preserves any new keys added by downstream nodes (like redshift_results)
         for k, v in result.items():
-            if k not in ("task", "kpi_rag_results", "metadata_rag_results", "llm_check_result", "sql_query", "sql_check_result", "final_response", "messages"):
+            if k not in ("task", "kpi_rag_results", "metadata_rag_results", "metadata_analysis", "llm_check_result", "sql_query", "sql_check_result", "final_response", "messages"):
                 state[k] = v
         
         return state

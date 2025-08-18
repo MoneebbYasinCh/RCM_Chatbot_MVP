@@ -25,9 +25,7 @@ class RCMState(TypedDict):
     snowflake_results: Dict[str, Any]
     redshift_results: Dict[str, Any]  # Redshift query results
     
-    # Dual query results
-    dual_query_results: Dict[str, Any]
-    dual_query_analysis: str
+
     
     # Error handling
     error_message: str
