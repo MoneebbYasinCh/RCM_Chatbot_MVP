@@ -32,5 +32,5 @@ class ConnectorNode:
                     break
         
         final_task = state.get('task', 'NO TASK')
-        print(f"[CONNECTOR] Final task in state: {final_task}")
+
         return {"task": final_task}

@@ -91,16 +91,10 @@ def create_nl_to_sql_subgraph():
             "final_response": nl_to_sql_state.get("final_response", "")
         }
         
-        print(f"[NL-TO-SQL WRAPPER] Task from state: {nl_to_sql_state.get('task', '')}")
-        print(f"[NL-TO-SQL WRAPPER] Current task: {subgraph_state['task']}")
-        print(f"[NL-TO-SQL WRAPPER] Full nl_to_sql_state: {nl_to_sql_state}")
-        
-        print(f"[NL-TO-SQL WRAPPER] Input state: {subgraph_state}")
+
         
         # Run the subgraph
         result = compiled_graph.invoke(subgraph_state)
-        
-        print(f"[NL-TO-SQL WRAPPER] Subgraph result: {result}")
         
         # Update the main state with subgraph results
         if "nl_to_sql_state" not in state:

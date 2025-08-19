@@ -165,6 +165,9 @@ class MetadataRetrievalNode:
         - Focus on the exact data element required
         - CRITICAL: When user mentions status terms like "billed", "closed", "open", "pending", 
           ALWAYS include a description for status/transaction status columns
+        - CRITICAL: When status is involved → include "last action date" (for status actions)
+        - CRITICAL: When service/charge dates are involved → include "service date" (for when services occurred)
+        - CRITICAL: When transaction posting is involved → include "transaction posting date" (for when transactions were posted)
         - **CRITICAL: Read Metadata Descriptions**: The metadata descriptions contain business rules and usage guidelines
         - Column descriptions explain WHEN and HOW to use each column
         - They specify relationships between columns (e.g., "use LASTACTIONDATE when TRANSACTIONSTATUS is involved")
@@ -181,8 +184,20 @@ class MetadataRetrievalNode:
         For "claims billed in 2025":
         ✅ GOOD (atomic, specific):
         - "column for transaction status (billed/closed/pending)"
-        - "column for claim billing date"
+        - "column for last action date (when status actions occur)"
         - "column for claim ID (for counting)"
+        
+        For "adjustments in 2025":
+        ✅ GOOD (atomic, specific):
+        - "column for adjustment amounts"
+        - "column for service date (when services occurred)"
+        - "column for department (for grouping)"
+        
+        For "claims posted in 2025":
+        ✅ GOOD (atomic, specific):
+        - "column for transaction posting date (when transactions were posted)"
+        - "column for claim ID (for counting)"
+        - "column for department (for grouping)"
         
         ❌ BAD (overlapping, vague):
         - "claim status and closure date columns"

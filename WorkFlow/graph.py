@@ -77,8 +77,7 @@ def should_route_to_subgraph(state: RCMState) -> str:
                 "sql_check_result": {},
                 "final_response": ""
             }
-            print(f"[GRAPH ROUTING] Initialized NL-to-SQL state with task: {task_description}")
-            print(f"[GRAPH ROUTING] Full nl_to_sql_state: {state['nl_to_sql_state']}")
+            
         return "nl_to_sql"
     else:
         # No tasks in any queue, workflow is complete
