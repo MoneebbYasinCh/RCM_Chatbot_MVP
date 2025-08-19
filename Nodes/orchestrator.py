@@ -114,7 +114,7 @@ class RCMOrchestrator:
             
             # Assign tasks to appropriate subgraph queues
             self._assign_tasks_to_queues(state, decomposed_tasks)
-            print(f"[ORCHESTRATOR] NL-to-SQL Queue: {state.get('nl_to_sql_queue', [])}")
+    
         
         return state
     

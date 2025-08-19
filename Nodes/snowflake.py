@@ -90,7 +90,7 @@ def snowflake_executor(state: Dict[str, Any]) -> Dict[str, Any]:
         # If task description is still "Unknown task", try to get it from the task field
         if task_description == "Unknown task":
             task_description = nl_to_sql_state.get("task", "Unknown task")
-            print(f"[SNOWFLAKE] Using task from nl_to_sql_state.task: {task_description}")
+    
         
         print(f"[SNOWFLAKE] Task ID: {task_id}")
         print(f"[SNOWFLAKE] Task Description: {task_description}")
@@ -122,7 +122,7 @@ def snowflake_executor(state: Dict[str, Any]) -> Dict[str, Any]:
         
         print(f"[SNOWFLAKE] Task {task_id} completed: {task_description}")
         print(f"[SNOWFLAKE] Results: {len(data)} rows, {list(data.columns)} columns")
-        print(f"[SNOWFLAKE] Total tasks completed: {len(state['aggregated_data'])}")
+
         
         # Check if all tasks are completed
         main_task_queue = state.get("main_task_queue", [])

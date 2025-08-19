@@ -38,12 +38,11 @@ class RedshiftNode:
     def __call__(self, state: Dict[str, Any]) -> Dict[str, Any]:
         """Execute SQL query from state and return results"""
         print(f"[REDSHIFT] Starting Redshift node execution")
-        print(f"[REDSHIFT] State keys: {list(state.keys())}")
+
         
         # Get SQL from NL-to-SQL subgraph state
         nl_to_sql_state = state.get("nl_to_sql_state", {})
-        print(f"[REDSHIFT] NL-to-SQL state keys: {list(nl_to_sql_state.keys())}")
-        print(f"[REDSHIFT] Full nl_to_sql_state: {nl_to_sql_state}")
+
         
         sql_query = nl_to_sql_state.get("sql_query")
         print(f"[REDSHIFT] SQL query from subgraph: {sql_query}")
@@ -80,7 +79,7 @@ class RedshiftNode:
         }
         
         print(f"[REDSHIFT] Query executed successfully. Rows: {len(results_df)}, Columns: {list(results_df.columns)}")
-        print(f"[REDSHIFT] State keys before return: {list(state.keys())}")
+
         
         return state
 

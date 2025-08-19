@@ -132,6 +132,7 @@ class SQLGeneratorNode:
            - Example: "pending claims" → WHERE TRANSACTIONSTATUS = 'PENDING'
            - CRITICAL: When user mentions status terms like "billed", "closed", "open", "pending", 
              ALWAYS add the appropriate TRANSACTIONSTATUS filter
+           - CRITICAL: DO NOT add status filters unless the user explicitly mentions them
         
         4. **BUSINESS LOGIC**: Read metadata descriptions for business rules and column relationships
            - Use appropriate status values based on metadata descriptions
@@ -140,8 +141,9 @@ class SQLGeneratorNode:
            - When TRANSACTIONSTATUS is used, ALWAYS use LASTACTIONDATE for date filtering
         
         5. **DATE COLUMN SELECTION**: 
-           - POSTDATE: Main transaction post date (preferred for most queries)
-           - LASTACTIONDATE: Use when TRANSACTIONSTATUS is involved (per metadata description)
+           - POSTDATE: Use for "claims posted", "transactions posted", or general date filtering (per metadata description)
+           - LASTACTIONDATE: Use ONLY when TRANSACTIONSTATUS is explicitly mentioned (per metadata description)
+           - FROMDATE: Use for service-level date filtering (when services occurred)
            - CLOSEDPOSTDATE: Only for closed date queries
            - CHARGEPOSTDATE: Only for charge post date queries
         
@@ -151,11 +153,13 @@ class SQLGeneratorNode:
            - "open" → WHERE TRANSACTIONSTATUS = 'OPEN'
            - "pending" → WHERE TRANSACTIONSTATUS = 'PENDING'
         
-        6. **KPI ADAPTATION**: Only use KPI SQL if it doesn't conflict with explicit user instructions
+        7. **KPI ADAPTATION**: Only use KPI SQL if it doesn't conflict with explicit user instructions
         
         EXAMPLES:
         - "claims billed in 2025" → WHERE TRANSACTIONSTATUS = 'BILLED' AND LASTACTIONDATE >= '2025-01-01' AND LASTACTIONDATE < '2026-01-01'
         - "closed claims in 2025" → WHERE TRANSACTIONSTATUS = 'CLOSED' AND LASTACTIONDATE >= '2025-01-01' AND LASTACTIONDATE < '2026-01-01'
+        - "claims posted in 2025" → WHERE EXTRACT(YEAR FROM POSTDATE) = 2025
+        - "adjustments in 2025" → WHERE EXTRACT(YEAR FROM FROMDATE) = 2025
         - "use postdate" → WHERE postdate >= '2025-01-01' AND postdate < '2026-01-01'
         
         DON'T DO:
@@ -172,6 +176,13 @@ class SQLGeneratorNode:
         
         CRITICAL: DO NOT make assumptions or add conditions that the user didn't specify.
         If you're unsure about a business logic interpretation, use the most straightforward approach.
+        
+        CRITICAL RULES:
+        - For "claims posted in 2025" → use POSTDATE, NOT LASTACTIONDATE
+        - For "claims billed in 2025" → use TRANSACTIONSTATUS = 'BILLED' AND LASTACTIONDATE
+        - For "adjustments in 2025" → use FROMDATE (service date)
+        - DO NOT add status filters unless explicitly mentioned by user
+        - DO NOT add business logic assumptions (like "only created" or "yet to be worked on") unless user specifies them
         """
         
         response = self.llm.invoke(prompt)

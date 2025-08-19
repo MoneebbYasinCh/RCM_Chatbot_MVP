@@ -13,7 +13,7 @@ class MetadataJoinNode:
         # Get the locally stored metadata results
         metadata_results = self.metadata_node.get_local_results()
         
-        print(f"[METADATA_JOIN] Writing metadata results to state: {len(metadata_results.get('metadata_rag_results', []))} columns")
+
         
         return metadata_results
 
