@@ -86,6 +86,7 @@ class SQLGeneratorNode:
         
         CRITICAL: You are generating SQL for Amazon Redshift. 
         - Use Redshift-compatible syntax only.
+        - try to retrieve department name from column "DEPARTMENTNAME" when department id is also used.
         - Prefer real DATE/TIMESTAMP columns (e.g., POSTDATE, FROMDATE, CLOSEDPOSTDATE, LASTACTIONDATE) for time filtering and extraction.
         - CRITICAL MONTH COLUMN HANDLING: The MONTH column is VARCHAR with format 'MM/YYYY' (e.g., '12/2024', '05/2025')
           - To filter by year 2025: WHERE SPLIT_PART(MONTH, '/', 2) = '2025'
@@ -121,7 +122,7 @@ class SQLGeneratorNode:
            - Example: "claim id" → CLAIMID
            - Example: "posted in 2025" → POSTDATE
            - Example: "last action" → LASTACTION
-           - Example: "creation date" → CREATED or POSTDATE
+           - Example: "yet to be worked on" → LASTACTION = 'CREATED'
         
         3. **EXPLICIT CONDITIONS**: If user specifies conditions, implement them exactly
            - Example: "only created" → WHERE status = 'CREATED' or lastaction = 'CREATED'
@@ -144,6 +145,7 @@ class SQLGeneratorNode:
            - POSTDATE: Use for "claims posted", "transactions posted", or general date filtering (per metadata description)
            - LASTACTIONDATE: Use ONLY when TRANSACTIONSTATUS is explicitly mentioned (per metadata description)
            - FROMDATE: Use for service-level date filtering (when services occurred)
+           - **CRITICAL**: ADJUSTMENT, CHARGE, PAYMENT are all TYPEs → use FROMDATE (service date), not POSTDATE
            - CLOSEDPOSTDATE: Only for closed date queries
            - CHARGEPOSTDATE: Only for charge post date queries
         
@@ -160,12 +162,17 @@ class SQLGeneratorNode:
         - "closed claims in 2025" → WHERE TRANSACTIONSTATUS = 'CLOSED' AND LASTACTIONDATE >= '2025-01-01' AND LASTACTIONDATE < '2026-01-01'
         - "claims posted in 2025" → WHERE EXTRACT(YEAR FROM POSTDATE) = 2025
         - "adjustments in 2025" → WHERE EXTRACT(YEAR FROM FROMDATE) = 2025
+        - "charges in 2025" → WHERE EXTRACT(YEAR FROM FROMDATE) = 2025
+        - "payments in 2025" → WHERE EXTRACT(YEAR FROM FROMDATE) = 2025
         - "use postdate" → WHERE postdate >= '2025-01-01' AND postdate < '2026-01-01'
         
         DON'T DO:
         - Use LASTACTION for date filtering (it's VARCHAR, not DATE) ❌
         - Use FIRSTBILLEDDATE when TRANSACTIONSTATUS is involved (use LASTACTIONDATE) ❌
         - Ignore user's explicit column preferences ❌
+        - Use POSTDATE for service dates when TYPE is involved (use FROMDATE instead) ❌
+        - Use POSTDATE for adjustments, charges, or payments (use FROMDATE for service dates) ❌
+        - NEVER use lastaction = "CREATED" ❌ instead you may use lastaction = "CREATE"
         
         ANALYSIS STEPS:
         1. Check for explicit user instructions
@@ -177,12 +184,7 @@ class SQLGeneratorNode:
         CRITICAL: DO NOT make assumptions or add conditions that the user didn't specify.
         If you're unsure about a business logic interpretation, use the most straightforward approach.
         
-        CRITICAL RULES:
-        - For "claims posted in 2025" → use POSTDATE, NOT LASTACTIONDATE
-        - For "claims billed in 2025" → use TRANSACTIONSTATUS = 'BILLED' AND LASTACTIONDATE
-        - For "adjustments in 2025" → use FROMDATE (service date)
-        - DO NOT add status filters unless explicitly mentioned by user
-        - DO NOT add business logic assumptions (like "only created" or "yet to be worked on") unless user specifies them
+       
         """
         
         response = self.llm.invoke(prompt)

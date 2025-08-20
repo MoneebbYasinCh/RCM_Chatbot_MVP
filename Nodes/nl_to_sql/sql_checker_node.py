@@ -169,7 +169,10 @@ class SQLCheckerNode:
         **CRITICAL RULE**: 
         - When TRANSACTIONSTATUS is used → date column MUST be LASTACTIONDATE
         - When TYPE is used (without status) → use FROMDATE for service dates
+        - **ADJUSTMENT, CHARGE, PAYMENT are all TYPEs** → use FROMDATE for service dates, not POSTDATE
+        - POSTDATE should only be used when explicitly asking about "posted" or "posting" dates
         - NEVER use LASTACTION (VARCHAR) for date filtering
+        - NEVER use lastaction = "CREATED" ❌ instead you may use lastaction = "CREATE"
         - **IMPORTANT**: If the input SQL is already correct, DO NOT change it
 
         TASK: {task}
@@ -182,6 +185,8 @@ class SQLCheckerNode:
         2. Date column selection:
            - TRANSACTIONSTATUS present → use LASTACTIONDATE
            - TYPE present (without status) → use FROMDATE for service dates
+           - **ADJUSTMENT/CHARGE/PAYMENT queries** → use FROMDATE (service date), not POSTDATE
+           - Only use POSTDATE when explicitly about "posted" dates
         3. Check syntax and logic
         4. Verify table name is edwelt_trn.activityfact
         5. **DO NOT change correct SQL** - only fix actual errors

@@ -128,7 +128,34 @@ def main():
                 # Render bot message with markdown formatting
                 with st.container():
                     st.markdown(f'<div class="bot-message">', unsafe_allow_html=True)
-                    st.markdown(message["content"])
+                    
+                    # Preprocess content to add styling for insight generation
+                    content = message["content"]
+                    if "**ANSWER:**" in content:
+                        # This is insight generation content - add styling to the main answer
+                        lines = content.split('\n')
+                        styled_lines = []
+                        answer_found = False
+                        
+                        for line in lines:
+                            if line.strip().startswith('**ANSWER:**'):
+                                styled_lines.append(line)
+                                answer_found = True
+                            elif answer_found and line.strip().startswith('**'):
+                                # End of answer section, reset flag
+                                answer_found = False
+                                styled_lines.append(line)
+                            elif answer_found and line.strip():
+                                # This is the answer content - wrap it in styled span
+                                styled_lines.append(f'<span style="color: #1f77b4; font-size: 1.1em; font-weight: bold;">{line}</span>')
+                            else:
+                                styled_lines.append(line)
+                        
+                        # Render the styled content
+                        st.markdown('\n'.join(styled_lines), unsafe_allow_html=True)
+                    else:
+                        # Regular content - render normally
+                        st.markdown(content)
                     
                     # Display data table if available
                     if isinstance(message, dict) and message.get("has_data") and message.get("data") is not None:
