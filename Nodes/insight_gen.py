@@ -225,7 +225,7 @@ class InsightGenerationNode:
         metadata_context = ""
         if metadata_results:
             metadata_context = "\n".join([
-                f"- {col.get('column_name', '')}: {col.get('description', '')}"
+                f"- {col.get('column_name', '')}: {col.get('description', 'No description available')}"
                 for col in metadata_results
             ])
         
@@ -269,6 +269,13 @@ class InsightGenerationNode:
            - Instead of "filtered by FIRSTBILLEDDATE", say "filtered by the date when claims were first billed"
            - Instead of "filtered by TRANSACTIONSTATUS", say "filtered by the transaction status to identify billed claims"
            - Use the metadata descriptions to explain the business logic behind the filtering
+        8. **Identify key columns used** - Look at the SQL query SELECT clause and WHERE clause to identify which columns were most important for the analysis
+        9. **Use metadata descriptions** - When listing columns in the COLUMNS USED section, use the descriptions from the metadata context above
+        10. **Adapt reasoning to question type** - Tailor the reasoning section based on what the user asked:
+            - Simple count questions → brief explanation of what the number means
+            - Comparison questions → explain the differences and why they matter
+            - Trend questions → provide context about the patterns
+            - Complex analysis → deeper business insights and implications
         
         CRITICAL: Look at the ACTUAL DATA values in the table above, not just the summary statistics.
         
@@ -298,18 +305,33 @@ class InsightGenerationNode:
           ✅ "The total sum of all 13,764 rows is $X,XXX,XXX.XX. Here are the first 5 rows for reference: [list first 5 rows]"
           ❌ "The first 5 rows show payments of $X,XXX.XX, $X,XXX.XX, etc."
         
+        REASONING EXAMPLES:
+        - Simple count: "This represents the total number of claims that met your criteria. Each claim represents a patient encounter that has been processed through the billing system."
+        - Comparison: "The difference between these values suggests varying levels of activity across departments. Higher numbers typically indicate busier departments or more complex billing processes."
+        - Trend analysis: "The data shows a pattern that suggests seasonal variations in claim processing, which is common in healthcare due to insurance cycles and patient behavior."
+        - Business insight: "This analysis reveals opportunities for process improvement in departments with lower performance metrics, potentially indicating areas where workflow optimization could increase efficiency."
+        
         RESPONSE FORMAT:
-        - Write in simple, clear sentences without any markdown formatting (no **bold**, *italic*, etc.)
-        - Use proper spacing between sentences and paragraphs
-        - If the user asked for a total sum, show the total FIRST, then provide context
-        - If the user asked for grouped data, show the grouped results with explanations
-        - If the data reveals something interesting or unexpected, mention it briefly
-        - If business context would be helpful, add it
-        - Keep it concise and relevant to what they actually asked
-        - Use plain text only - no special formatting characters
-        - **EXPLAIN FILTERING LOGIC**: When relevant, briefly explain how the data was filtered using column descriptions
-          - Example: "This analysis focused on claims that were billed (using transaction status) during 2025 (using the date when claims were first billed)"
-          - Example: "The data was filtered to show only closed claims (using claim status) from the specified time period"
+        Structure your response in this exact format:
+
+        **ANSWER:**
+        [Put the direct answer to the user's question here in bold]
+
+
+        **REASONING:**
+        [Provide intelligent reasoning based on what the user asked for. This could be:
+        • An explanation of the data and what it means
+        • A comparison between different values or time periods
+        • Context about why certain numbers are significant
+        • Business insights derived from the analysis
+        • Simple clarification if the data is straightforward
+        Adapt your reasoning to match the complexity and nature of the user's question]
+
+        Use markdown formatting for better readability:
+        - **bold** for the main answer
+        - *italic* for emphasis on key points
+        - Use bullet points for columns and reasoning
+        - Keep the answer clear and easy to understand
         
         Generate your response:
         """
@@ -420,7 +442,7 @@ class InsightGenerationNode:
         if insights["status"] == "error":
             return f"Found {row_count:,} records but couldn't analyze them: {insights.get('analysis', 'Analysis error')}"
         
-        # Just return the insights without extra formatting
+        # Just return the insights without extra formatting - let the LLM handle the structure
         return insights["analysis"]
     
     def _prepare_multi_task_summary(self, aggregated_data: List[Dict[str, Any]]) -> str:
@@ -463,7 +485,7 @@ class InsightGenerationNode:
         metadata_context = ""
         if metadata_results:
             metadata_context = "\n".join([
-                f"- {col.get('column_name', '')}: {col.get('description', '')}"
+                f"- {col.get('column_name', '')}: {col.get('description', 'No description available')}"
                 for col in metadata_results
             ])
         
@@ -490,15 +512,46 @@ class InsightGenerationNode:
         3. **Avoid redundant information** - Don't repeat obvious data points
         4. **Provide cross-dataset insights** - If multiple datasets reveal patterns, mention them
         5. **Only add insights if they add value** - If the data is straightforward, just answer clearly
+        6. **Identify key columns used** - Look at the data structure and identify which columns were most important for the analysis
+        7. **Use metadata descriptions** - When listing columns in the COLUMNS USED section, use the descriptions from the metadata context above
+        8. **Adapt reasoning to question type** - Tailor the reasoning section based on what the user asked:
+            - Simple questions → brief explanation of what the data shows
+            - Comparison questions → explain the differences and significance
+            - Trend questions → provide context about the patterns across datasets
+            - Complex analysis → deeper business insights and implications
+        
+        REASONING EXAMPLES:
+        - Simple count: "This represents the total number of records across all data sources that met your criteria."
+        - Comparison: "The differences between datasets suggest varying levels of activity or different processing workflows across different systems."
+        - Trend analysis: "The patterns across multiple datasets reveal consistent trends that suggest systemic factors rather than isolated incidents."
+        - Business insight: "This multi-source analysis reveals opportunities for process standardization and workflow optimization across different departments."
         
         RESPONSE FORMAT:
-        - Write in simple, clear sentences without any markdown formatting (no **bold**, *italic*, etc.)
-        - Use proper spacing between sentences and paragraphs
-        - If the user asked a simple question, give a direct answer
-        - If the data reveals interesting patterns across multiple datasets, mention them briefly
-        - If business context would be helpful, add it
-        - Keep it concise and relevant to what they actually asked
-        - Use plain text only - no special formatting characters
+        Structure your response in this exact format:
+
+        **ANSWER:**
+        [Put the direct answer to the user's question here in bold]
+
+        **COLUMNS USED:**
+        [List the key columns that were used for this analysis with brief descriptions from the metadata context above. For example:
+        • FIRSTBILLEDDATE: Date when claims were first billed to insurance
+        • TRANSACTIONSTATUS: Current status of the claim transaction
+        • PAYMENTAMOUNT: Dollar amount of the payment received]
+
+        **REASONING:**
+        [Provide intelligent reasoning based on what the user asked for. This could be:
+        • An explanation of the data and what it means
+        • A comparison between different values or time periods
+        • Context about why certain numbers are significant
+        • Business insights derived from the analysis
+        • Simple clarification if the data is straightforward
+        Adapt your reasoning to match the complexity and nature of the user's question]
+
+        Use markdown formatting for better readability:
+        - **bold** for the main answer
+        - *italic* for emphasis on key points
+        - Use bullet points for columns and reasoning
+        - Keep the answer clear and easy to understand
         
         Generate your response:
         """
@@ -531,28 +584,8 @@ class InsightGenerationNode:
         if insights["status"] == "error":
             return f"Retrieved data from {len(aggregated_data)} tasks but couldn't generate comprehensive analysis due to an error."
         
-        # Check if this is actually a multi-task scenario
-        if len(aggregated_data) > 1:
-            response_parts = [
-                f"## Comprehensive Analysis ({len(aggregated_data)} Data Sources)",
-                "",
-                insights["analysis"],
-                "",
-                "---",
-                f"*Analysis based on {len(aggregated_data)} separate data queries*"
-            ]
-        else:
-            # Single task - use simpler header
-            response_parts = [
-                f"## Data Analysis",
-                "",
-                insights["analysis"],
-                "",
-                "---",
-                f"*Analysis based on retrieved data*"
-            ]
-        
-        return "\n".join(response_parts)
+        # Just return the insights without extra formatting - let the LLM handle the structure
+        return insights["analysis"]
 
 def create_insight_gen_node():
     """
