@@ -4,7 +4,8 @@ from langchain_openai import ChatOpenAI
 from openai import OpenAI
 from pinecone import Pinecone
 from dotenv import load_dotenv
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError
+import time
 from .state import NLToSQLState
 
 # Load environment variables
@@ -28,6 +29,10 @@ class MetadataRetrievalNode:
         self._local_metadata_results = None
         self._local_metadata_ready = False
         self._local_task = None
+        
+        # Determine optimal worker counts for parallel execution
+        self.max_llm_workers = min(5, os.cpu_count() or 4)  # Limit LLM workers
+        self.max_search_workers = min(10, (os.cpu_count() or 4) * 2)  # More workers for I/O bound operations
     
     def _create_embedding(self, text: str) -> List[float]:
         """Create embedding for text using OpenAI"""
@@ -37,40 +42,48 @@ class MetadataRetrievalNode:
         )
         return response.data[0].embedding
     
-    def _retrieve_metadata(self, query: str, top_k: int = 2) -> List[Dict[str, Any]]:
-        """Retrieve top K metadata entries from Pinecone"""
-        try:
-            # Create embedding for the query
-            query_embedding = self._create_embedding(query)
-            
-            # Query Pinecone index
-            results = self.index.query(
-                vector=query_embedding,
-                top_k=top_k,
-                include_metadata=True
-            )
-            
-            # Process results
-            metadata_results = []
-            for match in results.matches:
-                metadata_result = {
-                    "id": match.id,
-                    "score": match.score,
-                    "metadata": match.metadata,
-                    "column_name": match.metadata.get("column_name", ""),
-                    "description": match.metadata.get("description", ""),
-                    "data_type": match.metadata.get("data_type", ""),
-                    "table_name": match.metadata.get("table_name", ""),
-                    "primary_key": match.metadata.get("primary_key", ""),
-                    "foreign_key": match.metadata.get("foreign_key", "")
-                }
-                metadata_results.append(metadata_result)
-            
-            return metadata_results
-            
-        except Exception as e:
-            print(f"Error retrieving metadata: {e}")
-            return []
+    def _retrieve_metadata(self, query: str, top_k: int = 2, max_retries: int = 3) -> List[Dict[str, Any]]:
+        """Retrieve top K metadata entries from Pinecone with retry logic"""
+        for attempt in range(max_retries):
+            try:
+                # Create embedding for the query
+                query_embedding = self._create_embedding(query)
+                
+                # Query Pinecone index
+                results = self.index.query(
+                    vector=query_embedding,
+                    top_k=top_k,
+                    include_metadata=True
+                )
+                
+                # Process results
+                metadata_results = []
+                for match in results.matches:
+                    metadata_result = {
+                        "id": match.id,
+                        "score": match.score,
+                        "metadata": match.metadata,
+                        "column_name": match.metadata.get("column_name", ""),
+                        "description": match.metadata.get("description", ""),
+                        "data_type": match.metadata.get("data_type", ""),
+                        "table_name": match.metadata.get("table_name", ""),
+                        "primary_key": match.metadata.get("primary_key", ""),
+                        "foreign_key": match.metadata.get("foreign_key", "")
+                    }
+                    metadata_results.append(metadata_result)
+                
+                return metadata_results
+                
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    print(f"Attempt {attempt + 1} failed for query '{query}': {e}. Retrying...")
+                    time.sleep(0.5 * (attempt + 1))  # Exponential backoff
+                    continue
+                else:
+                    print(f"All {max_retries} attempts failed for query '{query}': {e}")
+                    return []
+        
+        return []
     
     def _extract_user_specified_columns(self, task: str) -> List[str]:
         """Extract column names that the user explicitly mentions in the task"""
@@ -296,68 +309,112 @@ class MetadataRetrievalNode:
         return list(unique_columns.values())
     
     def _iterative_metadata_retrieval(self, task: str) -> List[Dict]:
-        """Iteratively retrieve metadata until LLM thinks it's complete"""
+        """Iteratively retrieve metadata until LLM thinks it's complete - runs all iterations in parallel"""
         
+        print(f"Starting parallel iterative metadata retrieval for: {task}")
+        start_time = time.time()
+        
+        # Create all 5 iterations worth of search descriptions upfront
+        all_search_descriptions = []
+        current_columns = []
+        
+        # Generate search descriptions for all iterations in parallel
+        print("Generating search descriptions for all iterations in parallel...")
+        with ThreadPoolExecutor(max_workers=self.max_llm_workers) as executor:
+            # Submit all 5 iterations worth of search description generation
+            future_to_iteration = {
+                executor.submit(self._create_search_descriptions, task, current_columns): i 
+                for i in range(5)
+            }
+            
+            # Collect all search descriptions with timeout
+            for future in as_completed(future_to_iteration):
+                iteration = future_to_iteration[future]
+                try:
+                    descriptions = future.result(timeout=30)  # 30 second timeout per iteration
+                    all_search_descriptions.extend(descriptions)
+                    print(f"Iteration {iteration + 1} generated {len(descriptions)} search descriptions")
+                except TimeoutError:
+                    print(f"Timeout generating search descriptions for iteration {iteration + 1}")
+                except Exception as e:
+                    print(f"Error generating search descriptions for iteration {iteration + 1}: {e}")
+        
+        print(f"Generated {len(all_search_descriptions)} total search descriptions across all iterations")
+        
+        if not all_search_descriptions:
+            print("⚠️ No search descriptions generated, falling back to basic metadata retrieval")
+            # Fallback: get some basic columns
+            basic_columns = self._retrieve_metadata(task, 10)
+            return self._ensure_user_specified_columns(task, basic_columns)
+        
+        # Run all vector searches in parallel using ThreadPoolExecutor
         all_columns = []
-        search_iterations = 0
-        max_iterations = 5  # Prevent infinite loops
+        print(f"Executing {len(all_search_descriptions)} vector searches in parallel...")
         
-        print(f"Starting iterative metadata retrieval for: {task}")
+        with ThreadPoolExecutor(max_workers=self.max_search_workers) as executor:
+            # Submit all search tasks for all descriptions
+            future_to_description = {
+                executor.submit(self._retrieve_metadata, description, 4): description 
+                for description in all_search_descriptions
+            }
+            
+            # Collect results as they complete with timeout
+            completed_searches = 0
+            for future in as_completed(future_to_description):
+                description = future_to_description[future]
+                try:
+                    columns = future.result(timeout=45)  # 45 second timeout per search
+                    all_columns.extend(columns)
+                    col_names = [col.get('column_name', '') for col in columns]
+                    completed_searches += 1
+                    print(f"Completed search {completed_searches}/{len(all_search_descriptions)} for '{description}': {len(columns)} columns")
+                except TimeoutError:
+                    print(f"Timeout retrieving metadata for '{description}'")
+                except Exception as e:
+                    print(f"Error retrieving metadata for '{description}': {e}")
+                    # Continue with other results even if one fails
         
-        while search_iterations < max_iterations:
-            print(f"\n--- Iteration {search_iterations + 1} ---")
-            
-            # Step 1: Create search descriptions
-            search_descriptions = self._create_search_descriptions(task, all_columns)
-            print(f"Search descriptions: {search_descriptions}")
-            
-            # Step 2: Retrieve top 4 columns for each description in parallel
-            new_columns = []
-            
-            # Run all vector searches in parallel using ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=3) as executor:
-                # Submit all search tasks
-                future_to_description = {
-                    executor.submit(self._retrieve_metadata, description, 4): description 
-                    for description in search_descriptions
-                }
-                
-                # Collect results as they complete
-                for future in as_completed(future_to_description):
-                    description = future_to_description[future]
-                    try:
-                        columns = future.result()
-                        new_columns.extend(columns)
-                        col_names = [col.get('column_name', '') for col in columns]
-                        print(f"Retrieved {len(columns)} columns for '{description}': {col_names}")
-                    except Exception as e:
-                        print(f"Error retrieving metadata for '{description}': {e}")
-                        # Continue with other results even if one fails
-            
-            # Step 3: Add new columns to collection
-            all_columns.extend(new_columns)
-            all_columns = self._deduplicate_columns(all_columns)
-            
-            # Step 3.5: Ensure user-specified columns are included
-            all_columns = self._ensure_user_specified_columns(task, all_columns)
-            
-            all_col_names = [col.get('column_name', '') for col in all_columns]
-            print(f"Total columns so far: {len(all_columns)} | Names: {all_col_names}")
-            
-            # Step 4: Ask LLM if we have enough
-            is_complete = self._check_completeness(task, all_columns)
-            print(f"Completeness check: {'YES' if is_complete else 'NO'}")
-            
-            if is_complete:
-                print("✅ Metadata retrieval complete!")
-                break
-            
-            search_iterations += 1
+        print(f"Completed {completed_searches}/{len(all_search_descriptions)} searches successfully")
         
-        if search_iterations >= max_iterations:
-            print("⚠️ Reached maximum iterations, stopping metadata retrieval")
+        # Deduplicate columns, keeping the one with highest score
+        all_columns = self._deduplicate_columns(all_columns)
+        
+        # Ensure user-specified columns are included
+        all_columns = self._ensure_user_specified_columns(task, all_columns)
+        
+        all_col_names = [col.get('column_name', '') for col in all_columns]
+        print(f"Total columns retrieved: {len(all_columns)} | Names: {all_col_names}")
+        
+        # Final completeness check
+        is_complete = self._check_completeness(task, all_columns)
+        print(f"Final completeness check: {'YES' if is_complete else 'NO'}")
+        
+        # Generate and display performance summary
+        performance_summary = self._get_performance_summary(start_time, len(all_search_descriptions), completed_searches, len(all_columns))
+        print(performance_summary)
+        
+        if is_complete:
+            print("✅ Parallel metadata retrieval complete!")
+        else:
+            print("⚠️ Parallel metadata retrieval completed, but LLM indicates more columns may be needed")
         
         return all_columns
+    
+    def _get_performance_summary(self, start_time: float, total_descriptions: int, completed_searches: int, total_columns: int) -> str:
+        """Generate a performance summary for the parallel execution"""
+        elapsed_time = time.time() - start_time
+        success_rate = (completed_searches / total_descriptions * 100) if total_descriptions > 0 else 0
+        columns_per_second = total_columns / elapsed_time if elapsed_time > 0 else 0
+        
+        summary = f"""
+        🚀 PARALLEL METADATA RETRIEVAL PERFORMANCE SUMMARY:
+        ⏱️  Total Time: {elapsed_time:.2f} seconds
+        📊 Success Rate: {success_rate:.1f}% ({completed_searches}/{total_descriptions} searches)
+        🔍 Total Columns Retrieved: {total_columns}
+        ⚡ Performance: {columns_per_second:.1f} columns/second
+        🧵 Workers Used: LLM={self.max_llm_workers}, Search={self.max_search_workers}
+        """
+        return summary
     
     def __call__(self, state: NLToSQLState) -> Dict[str, Any]:
         """Iterative metadata retrieval node - stores results locally until KPI path completes"""
