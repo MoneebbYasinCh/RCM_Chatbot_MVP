@@ -9,7 +9,7 @@ class SQLCheckerNode:
     """Node for validating and correcting SQL queries"""
     
     def __init__(self):
-        self.llm = ChatOpenAI(model="gpt-4.1-mini", temperature=0.2)  # Lower temperature for validation
+        self.llm = ChatOpenAI(model="gpt-4.1-mini", temperature=0)  # Lower temperature for validation
     
     def _format_metadata_for_validation(self, metadata_results: List[Dict]) -> str:
         """Format metadata for SQL validation"""

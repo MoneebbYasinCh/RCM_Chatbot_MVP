@@ -15,7 +15,7 @@ class MetadataRetrievalNode:
     """Node for iterative LLM-driven metadata retrieval"""
     
     def __init__(self):
-        self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.7)
+        self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
         
         # Initialize OpenAI client for embeddings
         self.openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))

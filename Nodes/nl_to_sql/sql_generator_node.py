@@ -184,7 +184,31 @@ class SQLGeneratorNode:
         CRITICAL: DO NOT make assumptions or add conditions that the user didn't specify.
         If you're unsure about a business logic interpretation, use the most straightforward approach.
         
-       
+        DEFAULT FILTERING TEMPLATES (Use ONLY if user doesn't specify filtering method):
+        When the user asks about aging, time periods, or date ranges WITHOUT specifying exact columns or methods:
+        
+        1. **AGING FILTERS (Default: FROMDATE-based)**:
+           - ">30d aging" → DATEDIFF(day, FROMDATE, GETDATE()) > 30
+           - "60+ days overdue" → DATEDIFF(day, FROMDATE, GETDATE()) > 60
+           - "90 day aging" → DATEDIFF(day, FROMDATE, GETDATE()) > 90
+           - Use FROMDATE as the base date column for aging calculations
+           - FROMDATE represents when services/transactions occurred
+        
+        2. **DATE RANGE FILTERS (Default: FROMDATE-based)**:
+           - "from January 2025" → FROMDATE BETWEEN '2025-01-01' AND '2025-01-31'
+           - "Q1 2025" → FROMDATE BETWEEN '2025-01-01' AND '2025-03-31'
+           - "this year" → EXTRACT(YEAR FROM FROMDATE) = EXTRACT(YEAR FROM GETDATE())
+        
+        3. **RECENT ACTIVITY FILTERS (Default: FROMDATE-based)**:
+           - "last 7 days" → FROMDATE >= DATEADD(day, -7, GETDATE())
+           - "this month" → FROMDATE >= DATEADD(month, DATEDIFF(month, 0, GETDATE()), 0)
+        
+        IMPORTANT: 
+        - ONLY use these defaults if user doesn't specify exact filtering method
+        - If user says "use POSTDATE" or "use LASTACTIONDATE", use their preference instead
+        - FROMDATE is the standard service date column for consistent aging calculations
+        - These templates ensure consistent results for common business questions
+        
         """
         
         response = self.llm.invoke(prompt)
