@@ -47,7 +47,7 @@ class InsightGenerationNode:
             
             if not redshift_results or redshift_results.get("status") == "failed":
                 error_msg = redshift_results.get("error", "No data available from Redshift")
-                final_response = f"I'm sorry, but I couldn't retrieve the requested data due to an error: {error_msg}"
+                final_response = "I'm sorry, but I couldn't retrieve the requested data due to an error: " + error_msg
                 
                 ai_message = AIMessage(content=final_response)
                 state["messages"].append(ai_message)
@@ -214,12 +214,17 @@ class InsightGenerationNode:
         # Prepare data summary for LLM
         data_summary = self._prepare_data_summary(data, columns, row_count)
         
+        # Calculate actual totals from the data
+        calculated_totals = self._calculate_actual_totals(data, original_query)
+        
         # Add debug output to see the actual data
         print(f"[INSIGHT_GEN] Debug - Actual data shape: {data.shape}")
-        print(f"[INSIGHT_GEN] Debug - Data columns: {list(data.columns)}")
+        data_columns = list(data.columns)
+        print(f"[INSIGHT_GEN] Debug - Data columns: {data_columns}")
         print(f"[INSIGHT_GEN] Debug - First few rows of data:")
         print(data.head())
         print(f"[INSIGHT_GEN] Debug - Data summary: {data_summary}")
+        print(f"[INSIGHT_GEN] Debug - Calculated totals: {calculated_totals}")
         
         # Format metadata context
         metadata_context = ""
@@ -232,7 +237,7 @@ class InsightGenerationNode:
         # Format KPI context
         kpi_context = ""
         if kpi_results:
-            kpi_context = f"KPI Context: {kpi_results[0].get('description', '') if kpi_results else ''}"
+            kpi_context = "KPI Context: " + (kpi_results[0].get('description', '') if kpi_results else '')
         
         # Create intelligent analysis prompt
         prompt = f"""
@@ -252,26 +257,30 @@ class InsightGenerationNode:
         ACTUAL DATA (first 5 rows):
         {data.head().to_string()}
         
+        CALCULATED TOTALS FROM DATA:
+        {calculated_totals}
+        
         DATA SUMMARY: {data_summary}
         
-        METADATA CONTEXT: {metadata_context}
+        METADATA CONTEXT: """ + metadata_context + """
         
-        KPI CONTEXT: {kpi_context}
+        KPI CONTEXT: """ + kpi_context
         
         ANALYSIS REQUIREMENTS:
-        1. **Read the ACTUAL DATA values** - Look at the actual numbers in the data, not just the summary
-        2. **Answer the user's specific question** - Don't provide generic insights that don't address what they asked
-        3. **Be relevant and specific** - If they asked about closed claims in 2025, focus on that, not general trends
-        4. **Avoid redundant information** - Don't repeat what the data obviously shows (e.g., "there are X claims")
-        5. **Provide context when helpful** - Explain what the numbers mean in business terms
-        6. **Only add insights if they add value** - If the data is straightforward, just answer the question clearly
-        7. **Explain filtering logic using column descriptions** - When explaining how data was filtered, use column descriptions rather than column names
+        1. **USE THE CALCULATED TOTALS** - Use the exact calculated totals from the CALCULATED TOTALS section above, not placeholder values
+        2. **Read the ACTUAL DATA values** - Look at the actual numbers in the data, not just the summary
+        3. **Answer the user's specific question** - Don't provide generic insights that don't address what they asked
+        4. **Be relevant and specific** - If they asked about closed claims in 2025, focus on that, not general trends
+        5. **Avoid redundant information** - Don't repeat what the data obviously shows (e.g., "there are X claims")
+        6. **Provide context when helpful** - Explain what the numbers mean in business terms
+        7. **Only add insights if they add value** - If the data is straightforward, just answer the question clearly
+        8. **Explain filtering logic using column descriptions** - When explaining how data was filtered, use column descriptions rather than column names
            - Instead of "filtered by FIRSTBILLEDDATE", say "filtered by the date when claims were first billed"
            - Instead of "filtered by TRANSACTIONSTATUS", say "filtered by the transaction status to identify billed claims"
            - Use the metadata descriptions to explain the business logic behind the filtering
-        8. **Identify key columns used** - Look at the SQL query SELECT clause and WHERE clause to identify which columns were most important for the analysis
-        9. **Use metadata descriptions** - When listing columns in the COLUMNS USED section, use the descriptions from the metadata context above
-        10. **Adapt reasoning to question type** - Tailor the reasoning section based on what the user asked:
+        9. **Identify key columns used** - Look at the SQL query SELECT clause and WHERE clause to identify which columns were most important for the analysis
+        10. **Use metadata descriptions** - When listing columns in the COLUMNS USED section, use the descriptions from the metadata context above
+        11. **Adapt reasoning to question type** - Tailor the reasoning section based on what the user asked:
             - Simple count questions → brief explanation of what the number means
             - Comparison questions → explain the differences and why they matter
             - Trend questions → provide context about the patterns
@@ -293,17 +302,21 @@ class InsightGenerationNode:
         4. **Use the actual calculated totals**, not just the first few rows
         
         EXAMPLES:
-        - If user asks "How many closed claims in 2025?" and the data shows 1,234 in the first row:
+        - If user asks "How many closed claims in 2025?" and calculated_totals shows {"total_rows": 1234}:
           ✅ "There were 1,234 closed claims in 2025."
           ❌ "The data shows 1,234 claims. This represents a significant volume of closed claims..."
         
-        - If user asks "Show me payments for procedure 99442" and the data shows $50,000 total:
-          ✅ "Total payments for procedure 99442: $50,000 across X claims."
+        - If user asks "Show me payments for procedure 99442" and calculated_totals shows {"total_paymentamount": 50000}:
+          ✅ "Total payments for procedure 99442: $50,000.00 across X claims."
           ❌ "The data reveals payment patterns. The total amount is $50,000..."
         
-        - If user asks "sum of all rows" and data has 13,764 rows with payment amounts:
-          ✅ "The total sum of all 13,764 rows is $X,XXX,XXX.XX. Here are the first 5 rows for reference: [list first 5 rows]"
-          ❌ "The first 5 rows show payments of $X,XXX.XX, $X,XXX.XX, etc."
+        - If user asks "sum of all charges" and calculated_totals shows {"total_chargeamt": 1234567.89}:
+          ✅ "The total sum of all charges is $1,234,567.89 across X records."
+          ❌ "The total charges amount to approximately $1.2 million..."
+        
+        - If user asks "Bedford locations charges" and calculated_totals shows {"main_total": 371.00}:
+          ✅ "The total sum of all charges for Bedford locations is $371.00."
+          ❌ "The total sum of all charges for Bedford locations is $XX,XXX.XX."
         
         REASONING EXAMPLES:
         - Simple count: "This represents the total number of claims that met your criteria. Each claim represents a patient encounter that has been processed through the billing system."
@@ -383,7 +396,7 @@ class InsightGenerationNode:
         # Calculate real statistics from the data
         if not data.empty:
             try:
-                # Numeric column analysis
+                # Numeric column analysis - calculate actual totals
                 numeric_cols = data.select_dtypes(include=['number']).columns
                 for col in numeric_cols:
                     if data[col].notna().any():  # Skip if all null
@@ -392,7 +405,19 @@ class InsightGenerationNode:
                         mean_val = data[col].mean()
                         total_val = data[col].sum()
                         
-                        insights.append(f"{col}: Total=${total_val:,.2f}, Range=${min_val:,.2f}-${max_val:,.2f}, Average=${mean_val:,.2f}")
+                        total_str = "{:,.2f}".format(total_val) if total_val is not None else "0.00"
+                        min_str = "{:,.2f}".format(min_val) if min_val is not None else "0.00"
+                        max_str = "{:,.2f}".format(max_val) if max_val is not None else "0.00"
+                        avg_str = "{:,.2f}".format(mean_val) if mean_val is not None else "0.00"
+                        insights.append(col + ": Total=$" + total_str + ", Range=$" + min_str + "-$" + max_str + ", Average=$" + avg_str)
+                
+                # Add total summary if we have charge-related columns
+                charge_cols = [col for col in numeric_cols if any(word in col.lower() for word in ['charge', 'payment', 'amount', 'total'])]
+                if charge_cols:
+                    grand_total = sum(data[col].sum() for col in charge_cols if data[col].notna().any())
+                    if grand_total > 0:
+                        grand_total_str = "{:,.2f}".format(grand_total) if grand_total is not None else "0.00"
+                        insights.append("GRAND TOTAL: $" + grand_total_str + " across all charge columns")
                 
                 # Date/Time analysis
                 date_cols = data.select_dtypes(include=['datetime64', 'object']).columns
@@ -409,7 +434,7 @@ class InsightGenerationNode:
                             if len(date_series) > 0:
                                 min_date = date_series.min()
                                 max_date = date_series.max()
-                                insights.append(f"{col}: From {min_date.strftime('%Y-%m-%d')} to {max_date.strftime('%Y-%m-%d')}")
+                                insights.append(col + ": From " + min_date.strftime('%Y-%m-%d') + " to " + max_date.strftime('%Y-%m-%d'))
                         except:
                             pass  # Skip if date parsing fails
                 
@@ -419,13 +444,70 @@ class InsightGenerationNode:
                     if 'date' not in col.lower() and data[col].notna().any():
                         value_counts = data[col].value_counts().head(3)
                         if len(value_counts) > 0:
-                            top_values = ", ".join([f"{val} ({count})" for val, count in value_counts.items()])
-                            insights.append(f"Top {col}: {top_values}")
+                            top_values = ", ".join([str(val) + " (" + str(count) + ")" for val, count in value_counts.items()])
+                            insights.append("Top " + col + ": " + top_values)
                 
             except Exception as e:
-                insights.append(f"Statistical analysis error: {str(e)}")
+                insights.append("Statistical analysis error: " + str(e))
         
-        return f"Dataset: {row_count:,} records\n" + "\n".join(insights[:8])  # Limit to 8 key insights
+        row_count_str = "{:,}".format(row_count) if row_count else "0"
+        return "Dataset: " + row_count_str + " records\n" + "\n".join(insights[:8])  # Limit to 8 key insights
+    
+    def _calculate_actual_totals(self, data: pd.DataFrame, original_query: str) -> Dict[str, Any]:
+        """
+        Calculate actual totals from the data based on the user's query
+        
+        Args:
+            data: DataFrame with results
+            original_query: User's original question
+            
+        Returns:
+            Dictionary with calculated totals and key metrics
+        """
+        if data.empty:
+            return {"total_rows": 0, "calculated_totals": {}, "key_metrics": {}}
+        
+        calculated_totals = {}
+        key_metrics = {}
+        
+        try:
+            # Look for numeric columns that might represent totals/sums
+            numeric_cols = data.select_dtypes(include=['number']).columns
+            
+            # Calculate totals for all numeric columns
+            for col in numeric_cols:
+                if data[col].notna().any():
+                    total = data[col].sum()
+                    calculated_totals[col] = total
+            
+            # If there's only one row and it looks like a summary row, use that
+            if len(data) == 1 and any('total' in col.lower() or 'sum' in col.lower() for col in numeric_cols):
+                for col in numeric_cols:
+                    if data[col].notna().any():
+                        key_metrics[f"main_total"] = data[col].iloc[0]
+            
+            # Look for charge/payment related columns
+            charge_cols = [col for col in numeric_cols if any(word in col.lower() for word in ['charge', 'payment', 'amount', 'total'])]
+            if charge_cols:
+                for col in charge_cols:
+                    if data[col].notna().any():
+                        key_metrics[f"total_{col.lower()}"] = data[col].sum()
+            
+            # Special handling for total_charges column (common in KPI results)
+            if 'total_charges' in data.columns:
+                if data['total_charges'].notna().any():
+                    key_metrics["total_charges"] = data['total_charges'].sum()
+            
+            key_metrics["total_rows"] = len(data)
+            
+        except Exception as e:
+            print(f"[INSIGHT_GEN] Error calculating totals: {str(e)}")
+        
+        return {
+            "total_rows": len(data),
+            "calculated_totals": calculated_totals,
+            "key_metrics": key_metrics
+        }
     
     def _create_final_response(self, insights: Dict[str, Any], data: pd.DataFrame, row_count: int) -> str:
         """
@@ -440,7 +522,8 @@ class InsightGenerationNode:
             Clean response string
         """
         if insights["status"] == "error":
-            return f"Found {row_count:,} records but couldn't analyze them: {insights.get('analysis', 'Analysis error')}"
+            row_count_str = "{:,}".format(row_count) if row_count else "0"
+            return "Found " + row_count_str + " records but couldn't analyze them: " + insights.get('analysis', 'Analysis error')
         
         # Just return the insights without extra formatting - let the LLM handle the structure
         return insights["analysis"]
@@ -452,13 +535,14 @@ class InsightGenerationNode:
         summary_parts = []
         
         for i, task_result in enumerate(aggregated_data):
-            task_description = task_result.get("task_description", f"Task {i+1}")
+            task_description = task_result.get("task_description", "Task " + str(i+1))
             data = task_result.get("data", pd.DataFrame())
             row_count = task_result.get("row_count", 0)
             columns = task_result.get("columns", [])
             
-            summary_parts.append(f"\n📊 Task {i+1}: {task_description}")
-            summary_parts.append(f"   Rows: {row_count:,} | Columns: {', '.join(columns)}")
+            summary_parts.append("\n📊 Task " + str(i+1) + ": " + task_description)
+            row_count_str = "{:,}".format(row_count) if row_count else "0"
+            summary_parts.append("   Rows: " + row_count_str + " | Columns: " + ', '.join(columns))
             
             if not data.empty:
                 # Calculate basic stats for this task's data
@@ -469,9 +553,11 @@ class InsightGenerationNode:
                         if data[col].notna().any():
                             total = data[col].sum()
                             avg = data[col].mean()
-                            stats.append(f"{col}: Total=${total:,.2f}, Avg=${avg:,.2f}")
+                            total_str = "{:,.2f}".format(total) if total is not None else "0.00"
+                            avg_str = "{:,.2f}".format(avg) if avg is not None else "0.00"
+                            stats.append(col + ": Total=$" + total_str + ", Avg=$" + avg_str)
                     if stats:
-                        summary_parts.append(f"   Key Metrics: {'; '.join(stats)}")
+                        summary_parts.append("   Key Metrics: " + '; '.join(stats))
         
         return "\n".join(summary_parts)
     
@@ -492,19 +578,19 @@ class InsightGenerationNode:
         # Format KPI context
         kpi_context = ""
         if kpi_results:
-            kpi_context = f"KPI Context: {kpi_results[0].get('description', '') if kpi_results else ''}"
+            kpi_context = "KPI Context: " + (kpi_results[0].get('description', '') if kpi_results else '')
         
-        prompt = f"""
+        prompt = """
         You are an expert RCM analyst. Analyze the comprehensive data and provide insights that directly address the user's original question.
         
-        USER'S ORIGINAL QUESTION: "{original_query}"
+        USER'S ORIGINAL QUESTION: """ + original_query + """
         
-        DATA SUMMARY FROM {len(aggregated_data)} TASKS:
-        {comprehensive_summary}
+        DATA SUMMARY FROM """ + str(len(aggregated_data)) + """ TASKS:
+        """ + comprehensive_summary
         
-        METADATA CONTEXT: {metadata_context}
+        METADATA CONTEXT: """ + metadata_context + """
         
-        KPI CONTEXT: {kpi_context}
+        KPI CONTEXT: """ + kpi_context
         
         ANALYSIS REQUIREMENTS:
         1. **Answer the user's specific question** - Focus on what they actually asked for
@@ -582,7 +668,7 @@ class InsightGenerationNode:
         Create comprehensive response with all task data
         """
         if insights["status"] == "error":
-            return f"Retrieved data from {len(aggregated_data)} tasks but couldn't generate comprehensive analysis due to an error."
+            return "Retrieved data from " + str(len(aggregated_data)) + " tasks but couldn't generate comprehensive analysis due to an error."
         
         # Just return the insights without extra formatting - let the LLM handle the structure
         return insights["analysis"]

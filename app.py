@@ -160,21 +160,21 @@ def main():
                     # Display data table if available
                     if isinstance(message, dict) and message.get("has_data") and message.get("data") is not None:
                         st.markdown("**Data Table:**")
-                        # Show first 20 rows with all columns in an interactive table
-                        data_to_show = message["data"].head(20)
-                        st.dataframe(data_to_show, use_container_width=True, height=300)
+                        # Show all rows with all columns in an interactive table
+                        st.dataframe(message["data"], use_container_width=True, height=400)
                         
-                        # Show download option if more than 20 rows
-                        if len(message["data"]) > 20:
-                            st.markdown(f"*Showing first 20 of {len(message['data']):,} rows*")
-                            csv = message["data"].to_csv(index=False)
-                            st.download_button(
-                                label=f"📥 Download full dataset ({len(message['data']):,} rows)",
-                                data=csv,
-                                file_name="rcm_data_export.csv",
-                                mime="text/csv",
-                                key=f"download_btn_{msg_idx}"
-                            )
+                        # Show row count and download option
+                        row_count = len(message['data'])
+                        row_count_str = "{:,}".format(row_count) if row_count else "0"
+                        st.markdown("*Total rows: " + row_count_str + "*")
+                        csv = message["data"].to_csv(index=False)
+                        st.download_button(
+                            label="📥 Download dataset (" + row_count_str + " rows)",
+                            data=csv,
+                            file_name="rcm_data_export.csv",
+                            mime="text/csv",
+                            key=f"download_btn_{msg_idx}"
+                        )
                     
                     st.markdown('</div>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
@@ -224,11 +224,14 @@ def main():
                                 
                                 for i, task_data in enumerate(aggregated_data):
                                     data = task_data.get("data")
-                                    task_description = task_data.get("task_description", f"Task {i+1}")
+                                    task_description = task_data.get("task_description", "Task " + str(i+1))
                                     
                                     if data is not None and hasattr(data, 'empty') and not data.empty:
-                                        message_content += f"**{task_description}:**\n"
-                                        message_content += f"Rows: {len(data):,} | Columns: {len(data.columns)}\n\n"
+                                        data_rows = len(data)
+                                        data_cols = len(data.columns)
+                                        message_content += "**" + task_description + ":**\n"
+                                        data_rows_str = "{:,}".format(data_rows) if data_rows else "0"
+                                        message_content += "Rows: " + data_rows_str + " | Columns: " + str(data_cols) + "\n\n"
                                 
                                 # Store message with multi-task data
                                 st.session_state.messages.append({
@@ -244,8 +247,11 @@ def main():
                                 data = redshift_results.get("data")
                                 if data is not None and hasattr(data, 'empty') and not data.empty:
                                     # Add data summary to message content
-                                    message_content += f"\n\n---\n\n**📊 Retrieved Data:**\n"
-                                    message_content += f"Rows: {len(data):,} | Columns: {len(data.columns)}\n\n"
+                                    data_rows = len(data)
+                                    data_cols = len(data.columns)
+                                    message_content += "\n\n---\n\n**📊 Retrieved Data:**\n"
+                                    data_rows_str = "{:,}".format(data_rows) if data_rows else "0"
+                                    message_content += "Rows: " + data_rows_str + " | Columns: " + str(data_cols) + "\n\n"
                                 
                                 # Store message with Redshift data
                                 st.session_state.messages.append({
@@ -278,8 +284,11 @@ def main():
                                 
                                 if data is not None and hasattr(data, 'empty') and not data.empty:
                                     # Add task description to message content
-                                    message_content += f"\n\n---\n\n**📊 {task_description}:**\n"
-                                    message_content += f"Rows: {len(data):,} | Columns: {len(data.columns)}\n\n"
+                                    data_rows = len(data)
+                                    data_cols = len(data.columns)
+                                    message_content += "\n\n---\n\n**📊 " + task_description + ":**\n"
+                                    data_rows_str = "{:,}".format(data_rows) if data_rows else "0"
+                                    message_content += "Rows: " + data_rows_str + " | Columns: " + str(data_cols) + "\n\n"
                                 
                                 # Store message with single task data
                                 st.session_state.messages.append({
@@ -307,11 +316,11 @@ def main():
                         # Check if it's a Snowflake-specific error
                         error_str = str(e)
                         if "snowflake" in error_str.lower() or "connection" in error_str.lower():
-                            error_message = f"I encountered a database connection error: {error_str}. Please check your Snowflake configuration."
+                            error_message = "I encountered a database connection error: " + error_str + ". Please check your Snowflake configuration."
                         elif "sql" in error_str.lower() or "query" in error_str.lower():
-                            error_message = f"I encountered a query error: {error_str}. Please try rephrasing your request."
+                            error_message = "I encountered a query error: " + error_str + ". Please try rephrasing your request."
                         else:
-                            error_message = f"I apologize, but I encountered an error: {error_str}"
+                            error_message = "I apologize, but I encountered an error: " + error_str
                         st.session_state.messages.append({"role": "assistant", "content": error_message, "has_data": False})
                 st.rerun()
 

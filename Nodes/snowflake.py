@@ -66,17 +66,33 @@ def snowflake_executor(state: Dict[str, Any]) -> Dict[str, Any]:
     nl_to_sql_state = state.get("nl_to_sql_state", {})
     sql_query = nl_to_sql_state.get("sql_query")
     
-    # If no SQL from subgraph, check if we have KPI SQL from early exit
+    # If no SQL from subgraph, check other sources in order of preference
     if not sql_query:
-        llm_check_result = nl_to_sql_state.get("llm_check_result", {})
-        kpi_sql = llm_check_result.get("kpi_sql", "")
+        # Check for edited SQL from KPI editor first (only if validation passed)
+        kpi_editor_result = nl_to_sql_state.get("kpi_editor_result", {})
+        edited_sql = kpi_editor_result.get("edited_sql", "")
+        editor_success = kpi_editor_result.get("success", False)
         
-        if kpi_sql:
-            sql_query = kpi_sql
-            print(f"[SNOWFLAKE] Using KPI SQL from early exit: {sql_query}")
+        if edited_sql and editor_success:
+            sql_query = edited_sql
+            print(f"[SNOWFLAKE] Using edited KPI SQL from editor (validation passed): {sql_query}")
+        elif edited_sql and not editor_success:
+            print(f"[SNOWFLAKE] KPI editor failed validation - not using edited SQL")
+            print(f"[SNOWFLAKE] Editor errors: {kpi_editor_result.get('validation_errors', [])}")
         else:
-            state["error_message"] = "No SQL query provided from NL-to-SQL subgraph or KPI"
-            return state
+            print(f"[SNOWFLAKE] No valid edited SQL from KPI editor")
+        
+        # If no valid edited SQL, check for original KPI SQL from perfect match
+        if not sql_query:
+            llm_check_result = nl_to_sql_state.get("llm_check_result", {})
+            kpi_sql = llm_check_result.get("kpi_sql", "")
+            
+            if kpi_sql:
+                sql_query = kpi_sql
+                print(f"[SNOWFLAKE] Using original KPI SQL from perfect match: {sql_query}")
+            else:
+                state["error_message"] = "No SQL query provided from NL-to-SQL subgraph, KPI editor, or perfect match"
+                return state
     
     try:
         # Execute the SQL query
@@ -104,7 +120,7 @@ def snowflake_executor(state: Dict[str, Any]) -> Dict[str, Any]:
             "row_count": len(data),
             "columns": list(data.columns) if hasattr(data, 'columns') else [],
             "status": "success",
-            "source": "kpi_early_exit" if "kpi_sql" in nl_to_sql_state.get("llm_check_result", {}) else "nl_to_sql_subgraph"
+            "source": _determine_sql_source(nl_to_sql_state)
         }
         
         # Initialize aggregated data if not exists
@@ -121,7 +137,9 @@ def snowflake_executor(state: Dict[str, Any]) -> Dict[str, Any]:
         state["snowflake_results"] = task_result
         
         print(f"[SNOWFLAKE] Task {task_id} completed: {task_description}")
-        print(f"[SNOWFLAKE] Results: {len(data)} rows, {list(data.columns)} columns")
+        data_rows = len(data)
+        data_columns = list(data.columns)
+        print(f"[SNOWFLAKE] Results: {data_rows} rows, {data_columns} columns")
 
         
         # Check if all tasks are completed
@@ -137,7 +155,9 @@ def snowflake_executor(state: Dict[str, Any]) -> Dict[str, Any]:
             state["workflow_status"] = "active"
         
         print(f"[SNOWFLAKE] Executed query: {sql_query}")
-        print(f"[SNOWFLAKE] Results: {len(data)} rows, {list(data.columns)} columns")
+        data_rows = len(data)
+        data_columns = list(data.columns)
+        print(f"[SNOWFLAKE] Results: {data_rows} rows, {data_columns} columns")
         
     except Exception as e:
         error_msg = f"Snowflake query failed: {str(e)}"
@@ -210,6 +230,23 @@ def snowflake_node(state: 'ChatState') -> 'ChatState':
         state["retry_data"] = False
         print(f"Snowflake error: {e}")
     return state
+
+def _determine_sql_source(nl_to_sql_state: Dict[str, Any]) -> str:
+    """
+    Determine the source of the SQL query for tracking purposes
+    """
+    # Check if SQL came from KPI editor
+    kpi_editor_result = nl_to_sql_state.get("kpi_editor_result", {})
+    if kpi_editor_result.get("edited_sql"):
+        return "kpi_editor"
+    
+    # Check if SQL came from perfect match
+    llm_check_result = nl_to_sql_state.get("llm_check_result", {})
+    if llm_check_result.get("kpi_sql"):
+        return "kpi_perfect_match"
+    
+    # Default to SQL generation path
+    return "nl_to_sql_subgraph"
 
 if __name__ == "__main__":
     sql = input("Enter the SQL query to run on Snowflake:\n")

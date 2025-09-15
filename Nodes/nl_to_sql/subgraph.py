@@ -3,6 +3,7 @@ from .state import NLToSQLState
 from .connector_node import ConnectorNode
 from .kpi_retrieval_node import KPIRetrievalNode
 from .llm_checker_node import LLMCheckerNode
+from .kpi_editor_node import KPIEditorNode
 from .metadata_retrieval_node import MetadataRetrievalNode
 from .metadata_join_node import create_metadata_join_node
 
@@ -11,21 +12,24 @@ from .sql_checker_node import SQLCheckerNode
 
 def create_nl_to_sql_subgraph():
     """
-    Create the NL-to-SQL subgraph with graph-level parallel retrieval and join
+    Create the NL-to-SQL subgraph with intelligent KPI decision making
     
     New Flow:
     1. connector → (kpi_retrieval || metadata_retrieval) in parallel
-    2. kpi_retrieval → llm_checker
+    2. kpi_retrieval → llm_checker (intelligent decision maker)
     3. llm_checker →
-       - exit → END (use KPI SQL directly)
-       - continue → sql_generator (JOIN: requires metadata_retrieval to have completed)
-    4. sql_generator → sql_checker → END
+       - perfect_match → END (use KPI SQL directly)
+       - needs_minor_edit → metadata_join → kpi_editor → END (use edited KPI SQL)
+       - not_relevant → metadata_join → sql_generator → sql_checker → END
+    4. metadata_join processes and adds metadata to state before KPI editor runs
+    5. kpi_editor uses processed metadata to make intelligent adjustments to KPI SQL
     """
     
     # Initialize nodes
     connector = ConnectorNode()
     kpi_retrieval = KPIRetrievalNode()
     llm_checker = LLMCheckerNode()
+    kpi_editor = KPIEditorNode()
     metadata_retrieval = MetadataRetrievalNode()
     metadata_join = create_metadata_join_node(metadata_retrieval)
     sql_generator = SQLGeneratorNode()
@@ -38,6 +42,7 @@ def create_nl_to_sql_subgraph():
     workflow.add_node("connector", connector)
     workflow.add_node("kpi_retrieval", kpi_retrieval)
     workflow.add_node("llm_checker", llm_checker)
+    workflow.add_node("kpi_editor", kpi_editor)
     workflow.add_node("metadata_retrieval", metadata_retrieval)
     workflow.add_node("metadata_join", metadata_join)
     workflow.add_node("sql_generator", sql_generator)
@@ -51,20 +56,34 @@ def create_nl_to_sql_subgraph():
     # KPI path to checker
     workflow.add_edge("kpi_retrieval", "llm_checker")
     
-    # Conditional routing based on LLM checker result
-    # - If exit: end subgraph using KPI SQL
-    # - If continue: proceed to metadata join, then SQL generation
+    # Conditional routing based on LLM checker intelligent decision
+    # - perfect_match: end subgraph using KPI SQL directly
+    # - needs_minor_edit: go to metadata join first, then KPI editor
+    # - not_relevant: proceed to metadata join, then SQL generation
     workflow.add_conditional_edges(
         "llm_checker",
-        should_continue_to_sql,
+        route_based_on_llm_decision,
         {
-            "continue": "metadata_join",
-            "exit": END
+            "perfect_match": END,
+            "needs_minor_edit": "metadata_join",
+            "not_relevant": "metadata_join"
         }
     )
     
-    # Metadata join writes results to state, then SQL generation
-    workflow.add_edge("metadata_join", "sql_generator")
+    # From metadata_join, route based on the original LLM decision
+    workflow.add_conditional_edges(
+        "metadata_join",
+        route_after_metadata_join,
+        {
+            "needs_minor_edit": "kpi_editor",
+            "not_relevant": "sql_generator"
+        }
+    )
+    
+    # KPI editor goes directly to END after editing
+    workflow.add_edge("kpi_editor", END)
+    
+    # SQL generation path
     workflow.add_edge("sql_generator", "sql_checker")
     workflow.add_edge("sql_checker", END)
     
@@ -86,6 +105,7 @@ def create_nl_to_sql_subgraph():
             "metadata_rag_results": nl_to_sql_state.get("metadata_rag_results", []),
             "metadata_analysis": nl_to_sql_state.get("metadata_analysis", {}),
             "llm_check_result": nl_to_sql_state.get("llm_check_result", {}),
+            "kpi_editor_result": nl_to_sql_state.get("kpi_editor_result", {}),
             "sql_query": nl_to_sql_state.get("sql_query", ""),
             "sql_check_result": nl_to_sql_state.get("sql_check_result", {}),
             "final_response": nl_to_sql_state.get("final_response", "")
@@ -106,6 +126,7 @@ def create_nl_to_sql_subgraph():
             "metadata_rag_results": result.get("metadata_rag_results", []),
             "metadata_analysis": result.get("metadata_analysis", {}),
             "llm_check_result": result.get("llm_check_result", {}),
+            "kpi_editor_result": result.get("kpi_editor_result", {}),
             "sql_query": result.get("sql_query", ""),
             "sql_check_result": result.get("sql_check_result", {}),
             "final_response": result.get("final_response", "")
@@ -127,26 +148,49 @@ def create_nl_to_sql_subgraph():
         # Merge all other keys from subgraph result into main state
         # This preserves any new keys added by downstream nodes (like redshift_results)
         for k, v in result.items():
-            if k not in ("task", "kpi_rag_results", "metadata_rag_results", "metadata_analysis", "llm_check_result", "sql_query", "sql_check_result", "final_response", "messages"):
+            if k not in ("task", "kpi_rag_results", "metadata_rag_results", "metadata_analysis", "llm_check_result", "kpi_editor_result", "sql_query", "sql_check_result", "final_response", "messages"):
                 state[k] = v
         
         return state
     
     return nl_to_sql_wrapper
 
-def should_continue_to_sql(state: NLToSQLState) -> str:
+def route_based_on_llm_decision(state: NLToSQLState) -> str:
     """
-    Determine if we should continue to SQL generation or exit
+    Route based on the intelligent decision made by the LLM checker
     
     Args:
-        state: Current state
+        state: Current state containing llm_check_result
         
     Returns:
-        Next node name
+        Next node name based on decision_type
     """
     llm_check_result = state.get("llm_check_result", {})
-    should_exit = llm_check_result.get("should_exit", False)
+    decision_type = llm_check_result.get("decision_type", "not_relevant")
     
-    # If should_exit is True, exit subgraph and go to Snowflake
-    # If should_exit is False, continue to metadata retrieval and SQL generation
-    return "exit" if should_exit else "continue" 
+    # Route based on the intelligent decision
+    if decision_type == "perfect_match":
+        return "perfect_match"
+    elif decision_type == "needs_minor_edit":
+        return "needs_minor_edit"
+    else:  # not_relevant or any other case
+        return "not_relevant"
+
+def route_after_metadata_join(state: NLToSQLState) -> str:
+    """
+    Route after metadata join based on the original LLM decision
+    
+    Args:
+        state: Current state containing llm_check_result
+        
+    Returns:
+        Next node name based on the original decision_type
+    """
+    llm_check_result = state.get("llm_check_result", {})
+    decision_type = llm_check_result.get("decision_type", "not_relevant")
+    
+    # Now that metadata is ready, route to the appropriate path
+    if decision_type == "needs_minor_edit":
+        return "needs_minor_edit"
+    else:  # not_relevant or any other case
+        return "not_relevant" 

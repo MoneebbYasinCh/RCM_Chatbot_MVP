@@ -228,7 +228,8 @@ class SQLGeneratorNode:
         print(f"[SQL_GENERATOR] SQL: {sql_query}")
         
         # Debug: Show what columns are available
-        print(f"[SQL_GENERATOR] Column names: {[col.get('column_name', '') for col in metadata_results]}")
+        column_names = [col.get('column_name', '') for col in metadata_results]
+        print(f"[SQL_GENERATOR] Column names: {column_names}")
     
         
         state["sql_query"] = sql_query
